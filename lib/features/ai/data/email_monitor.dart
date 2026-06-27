@@ -1,0 +1,228 @@
+/// Purpose: Foreground email monitor. While the app is open, polls the primary
+/// inbox, has Claude triage new messages, and on an important one fires a local
+/// notification + posts a proactive Sophie message offering to act (calendar /
+/// reply) — which then flows through the normal approval-gated assistant.
+/// Responsibilities: Polling loop, triage, notify, inject chat message.
+/// Dependencies: flutter_riverpod, gmail + chat providers, AnthropicClient,
+/// NotificationService.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/metrics/usage_metrics_service.dart';
+import '../../../core/notifications/notification_providers.dart';
+import '../../../core/telemetry/telemetry_service.dart';
+import '../../../core/telemetry/token_usage.dart';
+import '../../chat/presentation/chat_controller.dart';
+import '../../gmail/domain/entities/email_message.dart';
+import '../../gmail/presentation/gmail_providers.dart';
+import 'assistant_orchestrator.dart';
+
+final emailMonitorProvider =
+    Provider<EmailMonitor>((ref) => EmailMonitor(ref));
+
+/// Claude's importance verdict for one email.
+class EmailTriage {
+  EmailTriage({
+    required this.important,
+    required this.summary,
+    required this.suggestion,
+  });
+
+  final bool important;
+  final String summary;
+
+  /// 'calendar' | 'reply' | 'none'.
+  final String suggestion;
+}
+
+class EmailMonitor {
+  EmailMonitor(this._ref);
+
+  final Ref _ref;
+  Timer? _timer;
+  final Set<String> _seen = {};
+  bool _seeded = false;
+  bool _busy = false;
+
+  static const Duration _interval = Duration(seconds: 30);
+
+  /// Cheap model for background triage (the chat still uses the default Opus).
+  static const String _triageModel = 'claude-haiku-4-5';
+
+  /// Most new emails handled per poll (caps a burst's cost).
+  static const int _maxPerPoll = 8;
+
+  void start() {
+    if (_timer != null) return;
+    _ref.read(notificationServiceProvider).init();
+    _check();
+    _timer = Timer.periodic(_interval, (_) => _check());
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  Future<void> _check() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      // Only unread primary-inbox mail — the cheapest candidate set.
+      final result = await _ref
+          .read(gmailServiceProvider)
+          .listInbox(query: 'is:unread category:primary', maxResults: 10);
+      final emails = result.valueOrNull;
+      if (emails == null) return; // not authorized / error — stay quiet
+
+      // First successful poll: record current inbox without alerting.
+      if (!_seeded) {
+        for (final e in emails) {
+          _seen.add(e.id);
+        }
+        _seeded = true;
+        return;
+      }
+
+      final fresh = emails.where((e) => !_seen.contains(e.id)).toList();
+      for (final e in fresh) {
+        _seen.add(e.id);
+      }
+
+      // Cheap heuristic drop: bounces/daemon mail are never actionable — no
+      // Claude call needed.
+      final candidates =
+          fresh.where((e) => !_isDaemon(e.from)).take(_maxPerPoll).toList();
+      if (candidates.isEmpty) return;
+
+      // ONE batched triage call (cheap model) for all new emails.
+      final verdicts = await _triageBatch(candidates);
+      for (var i = 0; i < candidates.length; i++) {
+        final triage = i < verdicts.length ? verdicts[i] : null;
+        if (triage != null && triage.important) {
+          final email = candidates[i];
+          await _ref
+              .read(notificationServiceProvider)
+              .show('📧 ${_sender(email.from)}', triage.summary);
+          _ref.read(telemetryServiceProvider).recordOk('notification.sent');
+          _ref
+              .read(chatControllerProvider.notifier)
+              .injectAssistant(_chatMessage(email, triage));
+        }
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Triages all [emails] in a single cheap-model call. Returns a verdict per
+  /// email in order (nulls where parsing failed).
+  Future<List<EmailTriage?>> _triageBatch(List<EmailMessage> emails) async {
+    const system =
+        'You triage a busy professional\'s unread emails. For EACH email decide '
+        'if it is important and time-sensitive enough to interrupt them now. '
+        'Reply with ONLY a compact JSON array, no prose, one object per email in '
+        'the same order: '
+        '[{"important": true|false, "summary": "<=12 words", '
+        '"suggestion": "calendar"|"reply"|"none"}]. '
+        'Important = needs the user\'s attention or action (meetings, deadlines, '
+        'personal or direct messages, urgent requests). Newsletters, promotions, '
+        'receipts, and automated notifications are NOT important.';
+
+    final buffer = StringBuffer();
+    for (var i = 0; i < emails.length; i++) {
+      final e = emails[i];
+      buffer.writeln('${i + 1}. From: ${e.from}');
+      buffer.writeln('   Subject: ${e.subject}');
+      buffer.writeln('   Preview: ${e.snippet}');
+    }
+
+    final result = await _ref.read(anthropicClientProvider).createMessage(
+          system: system,
+          messages: [
+            {'role': 'user', 'content': buffer.toString()}
+          ],
+          tools: const <Map<String, dynamic>>[],
+          model: _triageModel,
+          maxTokens: 60 * emails.length + 60,
+        );
+
+    return result.fold(
+      (response) {
+        _ref.read(tokenUsageProvider).record(
+            model: response.model,
+            input: response.inputTokens,
+            output: response.outputTokens);
+        unawaited(_ref.read(usageMetricsServiceProvider).recordUsage(
+              model: response.model,
+              input: response.inputTokens,
+              output: response.outputTokens,
+              now: DateTime.now(),
+            ));
+        try {
+          final text = _firstText(response.content);
+          final decoded = jsonDecode(_extractJsonArray(text)) as List<dynamic>;
+          return [
+            for (final item in decoded)
+              item is Map
+                  ? EmailTriage(
+                      important: item['important'] == true,
+                      summary: (item['summary'] ?? '').toString(),
+                      suggestion: (item['suggestion'] ?? 'none').toString(),
+                    )
+                  : null,
+          ];
+        } catch (_) {
+          return <EmailTriage?>[];
+        }
+      },
+      (failure) => <EmailTriage?>[],
+    );
+  }
+
+  bool _isDaemon(String from) {
+    final f = from.toLowerCase();
+    return f.contains('mailer-daemon') || f.contains('postmaster@');
+  }
+
+  String _chatMessage(EmailMessage email, EmailTriage triage) {
+    final base =
+        '📧 New email from ${_sender(email.from)} — "${email.subject}". '
+        '${triage.summary}';
+    switch (triage.suggestion) {
+      case 'calendar':
+        return '$base Want me to add it to your calendar?';
+      case 'reply':
+        return '$base Want me to draft a reply?';
+      default:
+        return base;
+    }
+  }
+
+  String _firstText(List<dynamic> content) {
+    for (final block in content) {
+      if (block is Map && block['type'] == 'text') {
+        return (block['text'] ?? '').toString();
+      }
+    }
+    return '';
+  }
+
+  /// Pulls the first [...] array out of the model's text, tolerant of stray prose.
+  String _extractJsonArray(String text) {
+    final start = text.indexOf('[');
+    final end = text.lastIndexOf(']');
+    if (start == -1 || end == -1 || end < start) return text;
+    return text.substring(start, end + 1);
+  }
+
+  String _sender(String from) {
+    final match = RegExp(r'^(.*?)\s*<').firstMatch(from);
+    final name = match?.group(1)?.trim();
+    return (name == null || name.isEmpty) ? from : name;
+  }
+}
