@@ -2,3 +2,6 @@ node_modules/
 firebase-debug.log
 firebase-debug.*.log
 .firebase/
+# Function env params (Stripe price ids, checkout URLs) — may hold real config.
+.env
+.env.*

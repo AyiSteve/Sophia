@@ -22,6 +22,12 @@ class GmailServiceImpl implements GmailService {
   }
 
   @override
+  Future<Result<List<EmailMessage>>> listSent(
+      {int maxResults = 20, String? query}) {
+    return _gateway.listSent(maxResults.clamp(1, 50), query);
+  }
+
+  @override
   Future<Result<EmailMessage>> getMessage(String id) {
     if (id.isEmpty) {
       return Future.value(const Err(ValidationFailure('Missing message id.')));
@@ -35,7 +41,9 @@ class GmailServiceImpl implements GmailService {
       return Future.value(
           const Err(ValidationFailure('A valid recipient email is required.')));
     }
-    if (command.subject.trim().isEmpty && command.body.trim().isEmpty) {
+    if (command.subject.trim().isEmpty &&
+        command.body.trim().isEmpty &&
+        !command.hasAttachment) {
       return Future.value(
           const Err(ValidationFailure('Email subject or body is required.')));
     }

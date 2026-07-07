@@ -30,7 +30,11 @@ const List<Map<String, dynamic>> calendarTools = [
   },
   {
     'name': 'create_event',
-    'description': 'Create a new event on the user\'s primary Google Calendar.',
+    'description':
+        'Create a new event on the user\'s primary Google Calendar. To INVITE '
+            'people to a meeting, create the event here with their emails in '
+            '"attendees" — Google then sends them an official calendar '
+            'invitation with RSVP buttons. Do NOT send a plain email instead.',
     'input_schema': {
       'type': 'object',
       'properties': {
@@ -46,6 +50,13 @@ const List<Map<String, dynamic>> calendarTools = [
         'all_day': {'type': 'boolean'},
         'location': {'type': 'string'},
         'description': {'type': 'string'},
+        'attendees': {
+          'type': 'array',
+          'items': {'type': 'string'},
+          'description':
+              'Guest email addresses. Each receives a real Google Calendar '
+                  'invitation email with RSVP (Yes/No/Maybe).',
+        },
       },
       'required': ['title', 'start', 'end'],
     },
@@ -66,6 +77,14 @@ const List<Map<String, dynamic>> calendarTools = [
         'all_day': {'type': 'boolean'},
         'location': {'type': 'string'},
         'description': {'type': 'string'},
+        'attendees': {
+          'type': 'array',
+          'items': {'type': 'string'},
+          'description':
+              'Full guest email list (update_event overwrites attendees, so '
+                  'include everyone who should remain invited). Added or removed '
+                  'guests are notified by Google automatically.',
+        },
       },
       'required': ['event_id', 'title', 'start', 'end'],
     },

@@ -12,6 +12,9 @@ abstract interface class GmailService {
   /// Gmail search [query] (e.g. 'from:alex is:unread').
   Future<Result<List<EmailMessage>>> listInbox({int maxResults, String? query});
 
+  /// List messages the user has sent (most recent first), optionally filtered.
+  Future<Result<List<EmailMessage>>> listSent({int maxResults, String? query});
+
   /// Fetch a single message including its plain-text body.
   Future<Result<EmailMessage>> getMessage(String id);
 

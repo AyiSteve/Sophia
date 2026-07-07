@@ -5,16 +5,22 @@
 /// Dependencies: flutter_riverpod, chat entity, assistant orchestrator.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/datetime/date_formatting.dart';
 import '../../ai/data/assistant_orchestrator.dart';
+import '../../ai/domain/pending_attachment.dart';
+import '../../auth/presentation/auth_providers.dart';
 import '../../calendar/domain/entities/calendar_event.dart';
 import '../../calendar/presentation/calendar_providers.dart';
 import '../../personalization/presentation/personalization_providers.dart';
+import '../domain/conversation.dart';
 import '../domain/entities/chat_message.dart';
+import 'conversation_providers.dart';
+import '../data/conversation_store.dart';
 
 final chatControllerProvider =
     NotifierProvider<ChatController, List<ChatMessage>>(ChatController.new);
@@ -24,8 +30,39 @@ class ChatController extends Notifier<List<ChatMessage>> {
 
   @override
   List<ChatMessage> build() {
-    _loadGreeting(); // proactive reminder, loaded asynchronously
+    // Re-run when the user changes (login) OR the selected topic changes, so we
+    // load the right thread's history once the uid/topic is known.
+    final uid = ref.watch(authStateProvider.select((a) => a.valueOrNull?.uid));
+    final convId =
+        ref.watch(currentConversationIdProvider) ?? kDefaultConversationId;
+    if (uid != null) _restore(convId);
     return const [];
+  }
+
+  /// Restores the [convId] topic's saved messages. If there are none, shows the
+  /// greeting. Also resets Sophie's live context for the topic switch.
+  Future<void> _restore(String convId) async {
+    final saved = await ref.read(conversationStoreProvider).loadMessages(convId);
+    // Switching topics starts Sophie's context fresh for this thread.
+    ref.read(assistantOrchestratorProvider).reset();
+    // Guard against a stale async finishing after another switch.
+    final currentConv =
+        ref.read(currentConversationIdProvider) ?? kDefaultConversationId;
+    if (currentConv != convId || state.isNotEmpty) return;
+    if (saved.isNotEmpty) {
+      _seq = saved.length; // keep new message ids unique
+      state = saved;
+    } else {
+      await _loadGreeting();
+    }
+  }
+
+  /// Persists the current topic's conversation (best-effort, fire-and-forget).
+  void _persist() {
+    final convId =
+        ref.read(currentConversationIdProvider) ?? kDefaultConversationId;
+    unawaited(ref.read(conversationStoreProvider).saveMessages(convId, state));
+    unawaited(ref.read(conversationsProvider.notifier).touch(convId));
   }
 
   /// Opens the chat with a personalized reminder: a time-of-day greeting by name
@@ -67,39 +104,49 @@ class ChatController extends Notifier<List<ChatMessage>> {
   }
 
   /// Send the user's message (and optional image) to Claude and append the reply.
-  Future<void> send(String text,
-      {Uint8List? image, String? imageMediaType}) async {
+  Future<void> send(String text, {PendingAttachment? attachment}) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty && image == null) return;
+    if (trimmed.isEmpty && attachment == null) return;
 
-    state = [...state, _message(trimmed, ChatAuthor.user, image: image)];
+    state = [
+      ...state,
+      _message(
+        trimmed,
+        ChatAuthor.user,
+        image: attachment?.isImage == true ? attachment!.imageBytes : null,
+        attachmentLabel:
+            (attachment != null && !attachment.isImage) ? attachment.name : null,
+      ),
+    ];
     ref.read(assistantSendingProvider.notifier).state = true;
 
-    final result = await ref.read(assistantOrchestratorProvider).send(
-          trimmed,
-          imageBytes: image,
-          imageMediaType: imageMediaType,
-        );
+    final result = await ref
+        .read(assistantOrchestratorProvider)
+        .send(trimmed, attachment: attachment);
 
     ref.read(assistantSendingProvider.notifier).state = false;
     final reply = result.fold((text) => text, (failure) => failure.message);
     state = [...state, _message(reply, ChatAuthor.sophie)];
+    _persist();
   }
 
   /// Injects a message from Sophie not triggered by the user (e.g. a proactive
   /// email alert from the background monitor).
   void injectAssistant(String text) {
     state = [...state, _message(text, ChatAuthor.sophie)];
+    _persist();
   }
 
-  ChatMessage _message(String text, ChatAuthor author, {Uint8List? image}) {
+  ChatMessage _message(String text, ChatAuthor author,
+      {Uint8List? image, String? attachmentLabel}) {
     _seq += 1;
     return ChatMessage(
       id: 'm${_seq}_${author.name}',
       text: text,
       author: author,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(_seq),
+      timestamp: DateTime.now(), // real send time (shown in the chat)
       image: image,
+      attachmentLabel: attachmentLabel,
     );
   }
 }

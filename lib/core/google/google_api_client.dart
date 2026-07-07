@@ -26,14 +26,41 @@ class GoogleApiClient {
   /// before building the client. Without this, the user looks signed in
   /// (Firebase) yet Google API calls fail.
   ///
-  /// - Output: [Success] with a client, or [Err] if the Google session can't be
-  ///   restored ([AuthFailure]) or token retrieval fails ([UnknownFailure]).
-  /// - Side effects: may silently re-establish/refresh the Google session.
-  Future<Result<auth.AuthClient>> authenticatedClient() async {
+  /// - Output: [Success] with a client; [AuthFailure] if the session can't be
+  ///   restored; [PermissionFailure] if the user declines the [scopes].
+  /// - Side effects: may silently restore the session and prompt for [scopes].
+  ///
+  /// Onboarding only authenticates the user — no Google data scopes are asked
+  /// for up front. The FIRST time a feature is used, its gateway passes the
+  /// scopes it needs here; if they aren't granted yet we prompt for just those
+  /// (incremental consent), so users grant Calendar/Gmail/Docs/etc. only when
+  /// they actually use them.
+  Future<Result<auth.AuthClient>> authenticatedClient(
+      [List<String> scopes = const []]) async {
     try {
       if (_googleSignIn.currentUser == null) {
         await _googleSignIn.signInSilently();
       }
+      if (_googleSignIn.currentUser == null) {
+        return const Err(AuthFailure('Please sign in again.'));
+      }
+
+      // Incremental consent: request only this feature's scopes, only if not
+      // already granted.
+      if (scopes.isNotEmpty) {
+        var granted = false;
+        try {
+          granted = await _googleSignIn.canAccessScopes(scopes);
+        } catch (_) {/* unsupported on some platforms — fall through */}
+        if (!granted) {
+          granted = await _googleSignIn.requestScopes(scopes);
+        }
+        if (!granted) {
+          return const Err(PermissionFailure(
+              'Sophie needs your permission to use this Google feature.'));
+        }
+      }
+
       final client = await _googleSignIn.authenticatedClient();
       if (client == null) {
         return const Err(

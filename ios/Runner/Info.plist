@@ -39,6 +39,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Sophie uses the camera so you can attach a photo for the assistant to read.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Sophie uses Face ID to lock the app so only you can open your email, calendar, and tasks.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Sophie accesses your photos so you can attach an image for the assistant to read.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

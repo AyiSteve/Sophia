@@ -7,12 +7,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/greeting_header.dart';
 import '../../../core/config/developer_access.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../developer/presentation/developer_screen.dart';
 import '../../feedback/presentation/feedback_screen.dart';
 import '../../personalization/presentation/onboarding_screen.dart';
 import '../../personalization/presentation/personalization_providers.dart';
+import '../../privacy/presentation/ai_access_providers.dart';
+import '../../security/presentation/security_providers.dart';
+import '../../subscription/domain/subscription.dart';
+import '../../subscription/presentation/paywall_screen.dart';
+import '../../subscription/presentation/subscription_providers.dart';
 
 class ProfileView extends ConsumerWidget {
   const ProfileView({super.key});
@@ -26,8 +32,12 @@ class ProfileView extends ConsumerWidget {
     final isDeveloper = isDeveloperEmail(user?.email) || kDebugMode;
 
     return ListView(
+      padding: const EdgeInsets.only(bottom: 8),
       children: [
-        const SizedBox(height: 8),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: GreetingHeader(),
+        ),
         ListTile(
           // Hidden developer access: long-press the header. Builders only.
           onLongPress:
@@ -94,9 +104,44 @@ class ProfileView extends ConsumerWidget {
         const ListTile(
           leading: Icon(Icons.auto_awesome),
           title: Text('Claude'),
-          subtitle: Text('Included with your Sophie account'),
+          subtitle: Text('Powers Sophie\'s chat & assistant features'),
           trailing: Icon(Icons.check_circle, color: Colors.green),
         ),
+        Builder(builder: (context) {
+          final tier = ref.watch(subscriptionProvider).valueOrNull ??
+              SubscriptionTier.none;
+          return ListTile(
+            leading: const Icon(Icons.workspace_premium_outlined),
+            title: Text('Plan · ${tier.label}'),
+            subtitle: Text(tier.unlocksAi
+                ? '${tier.priceLabel} · Sophie unlocked'
+                : 'Subscribe to unlock chat & AI'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => openPaywall(context),
+          );
+        }),
+        const Divider(),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Text("Sophie's access",
+              style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
+          child: Text(
+            'Turn a service off to stop Sophie (Claude) from reading or '
+            'changing it.',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ),
+        const _AiAccessSwitches(),
+        const Divider(),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Text('Security',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+        const _AppLockSwitch(),
         const Divider(),
         Padding(
           padding: const EdgeInsets.all(16),
@@ -108,6 +153,63 @@ class ProfileView extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Per-service switches controlling what Sophie's AI may read/act on.
+class _AiAccessSwitches extends ConsumerWidget {
+  const _AiAccessSwitches();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final access = ref.watch(aiAccessProvider).valueOrNull;
+    if (access == null) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final controller = ref.read(aiAccessProvider.notifier);
+
+    Widget tile(AiService service, IconData icon, String label, bool value) {
+      return SwitchListTile(
+        secondary: Icon(icon),
+        title: Text(label),
+        value: value,
+        onChanged: (on) => controller.setService(service, on),
+      );
+    }
+
+    return Column(
+      children: [
+        tile(AiService.calendar, Icons.event, 'Calendar', access.calendar),
+        tile(AiService.gmail, Icons.mail_outline, 'Gmail', access.gmail),
+        tile(AiService.tasks, Icons.check_circle_outline, 'Tasks', access.tasks),
+        tile(AiService.documents, Icons.description, 'Documents',
+            access.documents),
+        tile(AiService.archive, Icons.folder_special, 'Archive',
+            access.archive),
+      ],
+    );
+  }
+}
+
+/// Toggle for the Face ID / passcode app lock.
+class _AppLockSwitch extends ConsumerWidget {
+  const _AppLockSwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enabled = ref.watch(appLockEnabledProvider).valueOrNull;
+    return SwitchListTile(
+      secondary: const Icon(Icons.lock_outline),
+      title: const Text('Require Face ID / passcode'),
+      subtitle: const Text('Lock Sophie when opened or returning to it'),
+      value: enabled ?? true,
+      onChanged: enabled == null
+          ? null
+          : (on) => ref.read(appLockEnabledProvider.notifier).setEnabled(on),
     );
   }
 }

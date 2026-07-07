@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/datetime/date_formatting.dart';
 import '../../../core/result/failure.dart';
+import '../../../core/result/result.dart';
 import '../domain/commands/task_commands.dart';
 import '../domain/entities/task.dart';
 import 'task_providers.dart';
@@ -97,19 +98,23 @@ Future<void> _editTask(BuildContext context, WidgetRef ref, Task? existing) asyn
   );
   if (result == null) return;
   final actions = ref.read(taskActionsProvider);
-  if (existing == null) {
-    await actions.create(CreateTaskCommand(
-      title: result.title,
-      category: result.category,
-      dueAt: result.dueAt,
-    ));
-  } else {
-    await actions.update(UpdateTaskCommand(
-      id: existing.id,
-      title: result.title,
-      category: result.category,
-      dueAt: result.dueAt,
-    ));
+  final outcome = existing == null
+      ? await actions.create(CreateTaskCommand(
+          title: result.title,
+          category: result.category,
+          dueAt: result.dueAt,
+        ))
+      : await actions.update(UpdateTaskCommand(
+          id: existing.id,
+          title: result.title,
+          category: result.category,
+          dueAt: result.dueAt,
+        ));
+  // Surface failures instead of silently swallowing them.
+  if (outcome case Err(:final failure) when context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not save task: ${failure.message}')),
+    );
   }
 }
 

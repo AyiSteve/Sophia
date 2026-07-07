@@ -5,10 +5,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:googleapis/gmail/v1.dart' as gmail;
 
 import '../../../../core/google/google_api_client.dart';
+import '../../../../core/google/google_scopes.dart';
 import '../../../../core/result/failure.dart';
 import '../../../../core/result/result.dart';
 import '../domain/commands/email_commands.dart';
@@ -22,11 +24,21 @@ class GmailGateway {
   static const String _me = 'me';
 
   /// Lists recent inbox messages (metadata only), optionally filtered.
-  Future<Result<List<EmailMessage>>> listInbox(int maxResults, String? query) {
+  Future<Result<List<EmailMessage>>> listInbox(int maxResults, String? query) =>
+      _listMailbox('in:inbox', maxResults, query);
+
+  /// Lists messages the user has sent (most recent first).
+  Future<Result<List<EmailMessage>>> listSent(int maxResults, String? query) =>
+      _listMailbox('in:sent', maxResults, query);
+
+  /// Shared lister for any Gmail mailbox/search [scope] (e.g. 'in:inbox',
+  /// 'in:sent'). Fetches metadata headers concurrently and maps to entities.
+  Future<Result<List<EmailMessage>>> _listMailbox(
+      String scope, int maxResults, String? query) {
     return _withApi((api) async {
       final q = (query == null || query.trim().isEmpty)
-          ? 'in:inbox'
-          : 'in:inbox ${query.trim()}';
+          ? scope
+          : '$scope ${query.trim()}';
       final list = await api.users.messages.list(
         _me,
         maxResults: maxResults,
@@ -39,7 +51,7 @@ class GmailGateway {
           _me,
           ref.id!,
           format: 'metadata',
-          metadataHeaders: ['From', 'Subject', 'Date'],
+          metadataHeaders: ['From', 'To', 'Subject', 'Date'],
         );
         return _toEntity(full, includeBody: false);
       }));
@@ -59,10 +71,12 @@ class GmailGateway {
     });
   }
 
-  /// Sends an email built from [command].
+  /// Sends an email built from [command] (with an optional file attachment).
   Future<Result<void>> send(SendEmailCommand command) {
     return _withApi((api) async {
-      final raw = _buildRawMessage(command);
+      final raw = command.hasAttachment
+          ? await _buildRawWithAttachment(command)
+          : _buildRawMessage(command);
       await api.users.messages.send(gmail.Message(raw: raw), _me);
       return const Success(null);
     });
@@ -137,7 +151,8 @@ class GmailGateway {
   Future<Result<T>> _withApi<T>(
     Future<Result<T>> Function(gmail.GmailApi api) action,
   ) async {
-    final clientResult = await _apiClient.authenticatedClient();
+    final clientResult = await _apiClient.authenticatedClient(
+        const [GoogleScopes.gmailReadonly, GoogleScopes.gmailSend]);
     switch (clientResult) {
       case Err(:final failure):
         return Err(failure);
@@ -174,21 +189,84 @@ class GmailGateway {
     return EmailMessage(
       id: id,
       from: header('From'),
+      to: header('To'),
       subject: header('Subject').isEmpty ? '(no subject)' : header('Subject'),
-      snippet: _unescape(message.snippet ?? ''),
+      snippet: _decodeEntities(message.snippet ?? ''),
       date: date,
       body: includeBody ? _extractBody(message.payload) : null,
     );
   }
 
-  /// Walks the MIME tree for a text/plain part; falls back to text/html stripped.
+  /// Extracts a readable plain-text body. Prefers a real text/plain part, but
+  /// some senders stuff HTML into text/plain (or send HTML only) — so any HTML,
+  /// wherever it comes from, is converted to text rather than shown raw.
   String _extractBody(gmail.MessagePart? part) {
     if (part == null) return '';
     final plain = _findPart(part, 'text/plain');
-    if (plain != null) return plain;
+    if (plain != null && plain.trim().isNotEmpty && !_looksLikeHtml(plain)) {
+      return plain.replaceAll('\r\n', '\n').trim();
+    }
     final html = _findPart(part, 'text/html');
-    if (html != null) return _stripHtml(html);
+    if (html != null && html.trim().isNotEmpty) return _htmlToText(html);
+    // Last resort: a "plain" part that was actually HTML.
+    if (plain != null) return _htmlToText(plain);
     return '';
+  }
+
+  bool _looksLikeHtml(String s) => RegExp(
+        r'<(table|div|p|br|html|body|td|tr|span|a|img|style|head)\b',
+        caseSensitive: false,
+      ).hasMatch(s);
+
+  /// Converts an HTML body to readable plain text: drops style/script/comments,
+  /// turns block-level tags into line breaks, strips remaining tags, decodes
+  /// entities, and collapses runaway whitespace.
+  String _htmlToText(String html) {
+    var s = html;
+    s = s.replaceAll(
+        RegExp(r'<style[^>]*>[\s\S]*?</style>', caseSensitive: false), '');
+    s = s.replaceAll(
+        RegExp(r'<script[^>]*>[\s\S]*?</script>', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+    // Block-ish boundaries become newlines so paragraphs don't run together.
+    s = s.replaceAll(
+        RegExp(r'<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>', caseSensitive: false),
+        '\n');
+    s = s.replaceAll(RegExp(r'<[^>]+>'), '');
+    s = _decodeEntities(s);
+    s = s.replaceAll(RegExp(r'[ \t]+'), ' ');
+    s = s.replaceAll(RegExp(r' *\n *'), '\n');
+    s = s.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    return s.trim();
+  }
+
+  /// Decodes the HTML entities common in email (named + numeric).
+  String _decodeEntities(String s) {
+    var out = s
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&mdash;', '—')
+        .replaceAll('&ndash;', '–')
+        .replaceAll('&hellip;', '…')
+        .replaceAll('&rsquo;', '’')
+        .replaceAll('&lsquo;', '‘')
+        .replaceAll('&trade;', '™')
+        .replaceAll('&copy;', '©')
+        .replaceAll('&reg;', '®');
+    // Numeric entities, e.g. &#8217; or &#x2019;
+    out = out.replaceAllMapped(RegExp(r'&#(x?[0-9a-fA-F]+);'), (m) {
+      final raw = m.group(1)!;
+      final code = raw.startsWith('x')
+          ? int.tryParse(raw.substring(1), radix: 16)
+          : int.tryParse(raw);
+      return code == null ? m.group(0)! : String.fromCharCode(code);
+    });
+    return out;
   }
 
   String? _findPart(gmail.MessagePart part, String mimeType) {
@@ -210,12 +288,6 @@ class GmailGateway {
     }
   }
 
-  String _stripHtml(String html) =>
-      html.replaceAll(RegExp(r'<[^>]*>'), '').replaceAll('&nbsp;', ' ').trim();
-
-  String _unescape(String s) =>
-      s.replaceAll('&#39;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
-
   String _buildRawMessage(SendEmailCommand command) {
     final raw = 'To: ${command.to}\r\n'
         'Subject: ${command.subject}\r\n'
@@ -223,5 +295,59 @@ class GmailGateway {
         '\r\n'
         '${command.body}';
     return base64Url.encode(utf8.encode(raw));
+  }
+
+  /// Builds a multipart/mixed message with one file attachment (RFC 2045).
+  Future<String> _buildRawWithAttachment(SendEmailCommand command) async {
+    final file = File(command.attachmentPath!);
+    final bytes = await file.readAsBytes();
+    final fileName = command.attachmentName ?? 'attachment';
+    final contentType = _guessMime(fileName);
+    const boundary = 'sophie_boundary_8f2a1c';
+
+    // base64, wrapped at 76 chars per line for MIME compatibility.
+    final encoded = base64.encode(bytes);
+    final wrapped = StringBuffer();
+    for (var i = 0; i < encoded.length; i += 76) {
+      wrapped.writeln(
+          encoded.substring(i, i + 76 > encoded.length ? encoded.length : i + 76));
+    }
+
+    final raw = StringBuffer()
+      ..write('To: ${command.to}\r\n')
+      ..write('Subject: ${command.subject}\r\n')
+      ..write('MIME-Version: 1.0\r\n')
+      ..write('Content-Type: multipart/mixed; boundary="$boundary"\r\n')
+      ..write('\r\n')
+      ..write('--$boundary\r\n')
+      ..write('Content-Type: text/plain; charset="UTF-8"\r\n')
+      ..write('\r\n')
+      ..write('${command.body}\r\n')
+      ..write('--$boundary\r\n')
+      ..write('Content-Type: $contentType; name="$fileName"\r\n')
+      ..write('Content-Disposition: attachment; filename="$fileName"\r\n')
+      ..write('Content-Transfer-Encoding: base64\r\n')
+      ..write('\r\n')
+      ..write(wrapped.toString())
+      ..write('\r\n--$boundary--');
+
+    return base64Url.encode(utf8.encode(raw.toString()));
+  }
+
+  String _guessMime(String name) {
+    final n = name.toLowerCase();
+    if (n.endsWith('.pdf')) return 'application/pdf';
+    if (n.endsWith('.png')) return 'image/png';
+    if (n.endsWith('.jpg') || n.endsWith('.jpeg')) return 'image/jpeg';
+    if (n.endsWith('.gif')) return 'image/gif';
+    if (n.endsWith('.mp4')) return 'video/mp4';
+    if (n.endsWith('.mov')) return 'video/quicktime';
+    if (n.endsWith('.txt')) return 'text/plain';
+    if (n.endsWith('.csv')) return 'text/csv';
+    if (n.endsWith('.doc')) return 'application/msword';
+    if (n.endsWith('.docx')) {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+    return 'application/octet-stream';
   }
 }

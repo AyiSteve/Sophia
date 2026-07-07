@@ -18,6 +18,8 @@ import '../../../core/telemetry/telemetry_service.dart';
 import '../../../core/telemetry/token_usage.dart';
 import '../../chat/presentation/chat_controller.dart';
 import '../../gmail/domain/entities/email_message.dart';
+import '../../privacy/presentation/ai_access_providers.dart';
+import '../../subscription/data/usage_gate.dart';
 import '../../gmail/presentation/gmail_providers.dart';
 import 'assistant_orchestrator.dart';
 
@@ -70,6 +72,12 @@ class EmailMonitor {
 
   Future<void> _check() async {
     if (_busy) return;
+    // Gate: AI email triage requires a paid plan + daily allowance remaining.
+    if (await _ref.read(usageGateProvider).check() != UsageBlock.ok) return;
+    // Respect the user's privacy switch: if Sophie's Gmail access is off, don't
+    // read the inbox at all.
+    final access = await _ref.read(aiAccessStoreProvider).load();
+    if (!access.gmail) return;
     _busy = true;
     try {
       // Only unread primary-inbox mail — the cheapest candidate set.
@@ -163,6 +171,9 @@ class EmailMonitor {
               output: response.outputTokens,
               now: DateTime.now(),
             ));
+        unawaited(_ref
+            .read(usageGateProvider)
+            .record(response.inputTokens + response.outputTokens));
         try {
           final text = _firstText(response.content);
           final decoded = jsonDecode(_extractJsonArray(text)) as List<dynamic>;

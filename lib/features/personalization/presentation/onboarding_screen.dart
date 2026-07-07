@@ -94,11 +94,21 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       goals: _goalsController.text.trim(),
       tone: _tone,
     );
-    await ref.read(personalizationStoreProvider).saveProfile(profile);
-    ref.invalidate(userProfileProvider);
-    if (!mounted) return;
-    if (widget.asEditor) Navigator.of(context).pop();
-    // When onboarding (not editor), the gate rebuilds into the app automatically.
+    try {
+      await ref.read(personalizationStoreProvider).saveProfile(profile);
+      ref.invalidate(userProfileProvider);
+      if (!mounted) return;
+      // When onboarding (not editor), the gate rebuilds into the app; when
+      // editing, pop back. Either way the spinner goes away.
+      if (widget.asEditor) Navigator.of(context).pop();
+    } catch (e) {
+      // Never leave the button stuck spinning — surface the error and reset.
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save your profile: $e')),
+      );
+    }
   }
 
   @override

@@ -9,7 +9,6 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../../../core/result/failure.dart';
 import '../../../../core/result/result.dart';
-import '../../../core/google/google_scopes.dart';
 import '../domain/entities/sophie_user.dart';
 import '../domain/services/auth_service.dart';
 
@@ -51,13 +50,9 @@ class AuthServiceImpl implements AuthService {
         return const Err(AuthFailure('Sign-in succeeded but no user returned.'));
       }
 
-      // Incremental consent: prompt for any configured scopes the user hasn't
-      // granted yet (e.g. newly added Drive access). signOut() does not revoke
-      // the prior grant, so without this a returning user keeps the old scopes.
-      try {
-        await _googleSignIn.requestScopes(GoogleScopes.all);
-      } catch (_) {/* user may decline; proceed with whatever was granted */}
-
+      // No Google data scopes are requested here — onboarding only
+      // authenticates. Calendar/Gmail/Docs/etc. scopes are requested
+      // incrementally, the first time each feature is used (see GoogleApiClient).
       return Success(user);
     } on FirebaseAuthException catch (e) {
       return Err(AuthFailure(e.message ?? 'Firebase auth error.', code: e.code));

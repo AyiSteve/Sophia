@@ -11,6 +11,7 @@ enum AppDestination {
   calendar('Calendar', Icons.calendar_month),
   documents('Documents', Icons.description),
   gmail('Gmail', Icons.mail_outline),
+  archive('Archive', Icons.folder_special),
   profile('Profile', Icons.person);
 
   const AppDestination(this.title, this.icon);

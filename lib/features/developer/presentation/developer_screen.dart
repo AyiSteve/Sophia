@@ -13,6 +13,7 @@ import '../../../core/health/health_check_service.dart';
 import '../../../core/health/health_result.dart';
 import '../../../core/metrics/usage_metrics_service.dart';
 import '../../../core/notifications/notification_providers.dart';
+import '../../../core/telemetry/telemetry_event.dart';
 import '../../../core/telemetry/telemetry_service.dart';
 import '../../../core/telemetry/token_usage.dart';
 import '../../feedback/presentation/feedback_screen.dart';
@@ -412,7 +413,7 @@ class _DeveloperScreenState extends ConsumerState<DeveloperScreen> {
     );
   }
 
-  Widget _telemetrySection(List events) {
+  Widget _telemetrySection(List<TelemetryEvent> events) {
     return SectionCard(
       title: 'Recent telemetry (${events.length})',
       children: events.isEmpty

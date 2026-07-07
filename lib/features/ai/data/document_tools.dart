@@ -23,6 +23,20 @@ const List<Map<String, dynamic>> documentTools = [
     },
   },
   {
+    'name': 'read_document',
+    'description':
+        'Read the full plain-text contents of an existing Google Doc. Get the '
+            'id from list_documents first. Use this to summarize, answer '
+            'questions about, or review a document the user already has.',
+    'input_schema': {
+      'type': 'object',
+      'properties': {
+        'document_id': {'type': 'string'},
+      },
+      'required': ['document_id'],
+    },
+  },
+  {
     'name': 'create_document',
     'description':
         'Create a new Google Doc with a title and optional initial content. '

@@ -9,7 +9,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -30,6 +30,14 @@ import '../../personalization/presentation/personalization_providers.dart';
 import '../../tasks/domain/commands/task_commands.dart';
 import '../../tasks/presentation/task_providers.dart';
 import 'anthropic_client.dart';
+import '../../archive/domain/archive_item.dart';
+import '../../archive/presentation/archive_providers.dart';
+import '../../privacy/domain/ai_access_settings.dart';
+import '../../privacy/presentation/ai_access_providers.dart';
+import '../../subscription/data/usage_gate.dart';
+import '../domain/pending_attachment.dart';
+import 'archive_tools.dart';
+import 'attachment_tools.dart';
 import 'calendar_tools.dart';
 import 'document_tools.dart';
 import 'gmail_tools.dart';
@@ -72,16 +80,40 @@ class AssistantOrchestrator {
   /// Claude-format conversation history (user/assistant turns + tool results).
   final List<Map<String, dynamic>> _messages = [];
 
+  /// The file attached in the current turn (if any), for archive/email tools.
+  PendingAttachment? _pendingAttachment;
+
   static const int _maxToolRounds = 6;
 
-  /// Sends [userText] (and optionally an attached image) to Claude, executing
-  /// any tool calls, and returns the final assistant text (or a typed failure).
+  /// Clears the live conversation context. Called when the user switches topics
+  /// so each topic's chat starts Sophie with a clean slate.
+  void reset() {
+    _messages.clear();
+    _pendingAttachment = null;
+  }
+
+  /// Sends [userText] (and an optional attachment) to Claude, executing any tool
+  /// calls, and returns the final assistant text (or a typed failure). An image
+  /// attachment is shown to Claude (vision); a video/file is referenced by name
+  /// so Claude can act on it (save to archive, email it) via tools.
   Future<Result<String>> send(
     String userText, {
-    Uint8List? imageBytes,
-    String? imageMediaType,
+    PendingAttachment? attachment,
   }) async {
-    if (imageBytes != null) {
+    // Gate: requires a paid plan + within today's token allowance.
+    switch (await _ref.read(usageGateProvider).check()) {
+      case UsageBlock.notSubscribed:
+        return const Err(ValidationFailure('Subscribe to use Sophie.'));
+      case UsageBlock.dailyLimit:
+        return const Err(ValidationFailure(
+            'You\'ve reached today\'s token limit. Upgrade your plan or try '
+            'again tomorrow.'));
+      case UsageBlock.ok:
+        break;
+    }
+    _pendingAttachment = attachment;
+
+    if (attachment != null && attachment.isImage && attachment.imageBytes != null) {
       _messages.add({
         'role': 'user',
         'content': [
@@ -89,17 +121,39 @@ class AssistantOrchestrator {
             'type': 'image',
             'source': {
               'type': 'base64',
-              'media_type': imageMediaType ?? 'image/jpeg',
-              'data': base64Encode(imageBytes),
+              'media_type': attachment.mime,
+              'data': base64Encode(attachment.imageBytes!),
             },
           },
           if (userText.isNotEmpty) {'type': 'text', 'text': userText},
         ],
       });
+    } else if (attachment != null) {
+      // Non-image: Claude can't read it, but can act on it.
+      final note = 'The user attached a file: "${attachment.name}" '
+          '(${attachment.mime}). You cannot read its contents, but you can save '
+          'it to their Archive (save_attachment_to_archive) or email it '
+          '(send_email with attach_file: true).';
+      _messages.add({
+        'role': 'user',
+        'content': userText.isEmpty ? note : '$userText\n\n[$note]',
+      });
     } else {
       _messages.add({'role': 'user', 'content': userText});
     }
-    final system = await _buildSystemPrompt();
+    // Honor the user's per-service AI access switches: a disabled service's
+    // tools are withheld entirely, so Claude cannot read or act on that data.
+    final access = await _ref.read(aiAccessStoreProvider).load();
+    final tools = <Map<String, dynamic>>[
+      if (access.tasks) ...taskTools,
+      if (access.calendar) ...calendarTools,
+      if (access.documents) ...documentTools,
+      if (access.gmail) ...gmailTools,
+      if (access.archive) ...archiveTools,
+      if (_pendingAttachment != null) ...attachmentTools,
+      ...memoryTools,
+    ];
+    final system = await _buildSystemPrompt(access);
 
     for (var round = 0; round < _maxToolRounds; round++) {
       // Telemetry records only that an AI request happened + its outcome — never
@@ -109,13 +163,7 @@ class AssistantOrchestrator {
         return _client.createMessage(
           system: system,
           messages: _messages,
-          tools: [
-            ...taskTools,
-            ...calendarTools,
-            ...documentTools,
-            ...gmailTools,
-            ...memoryTools,
-          ],
+          tools: tools,
         );
       });
 
@@ -135,6 +183,9 @@ class AssistantOrchestrator {
                 output: value.outputTokens,
                 now: DateTime.now(),
               ));
+          unawaited(_ref
+              .read(usageGateProvider)
+              .record(value.inputTokens + value.outputTokens));
 
           if (value.stopReason != 'tool_use') {
             return Success(_extractText(value.content));
@@ -177,9 +228,10 @@ class AssistantOrchestrator {
     'reply_to_email',
   };
 
-  /// Executes one tool call. Returns (result text, isError). Mutating tools are
-  /// gated behind explicit user approval.
-  Future<(String, bool)> _runTool(
+  /// Executes one tool call. Returns (result, isError) where result is either a
+  /// String or a list of content blocks (used to hand an archived image back to
+  /// Claude as vision). Mutating tools are gated behind explicit user approval.
+  Future<(Object, bool)> _runTool(
       String name, Map<String, dynamic> input) async {
     if (_mutatingTools.contains(name)) {
       final approved = await _requestApproval(_actionSummary(name, input));
@@ -207,6 +259,8 @@ class AssistantOrchestrator {
           return await _deleteEvent(input);
         case 'list_documents':
           return await _listDocuments(input);
+        case 'read_document':
+          return await _readDocument(input);
         case 'create_document':
           return await _createDocument(input);
         case 'append_to_document':
@@ -219,6 +273,12 @@ class AssistantOrchestrator {
           return await _sendEmail(input);
         case 'reply_to_email':
           return await _replyEmail(input);
+        case 'list_archive':
+          return await _listArchive(input);
+        case 'read_archive_item':
+          return await _readArchiveItem(input);
+        case 'save_attachment_to_archive':
+          return await _saveAttachmentToArchive(input);
         case 'remember':
           return await _remember(input);
         default:
@@ -227,6 +287,95 @@ class AssistantOrchestrator {
     } catch (e) {
       return ('Tool error: $e', true);
     }
+  }
+
+  Future<(Object, bool)> _listArchive(Map<String, dynamic> input) async {
+    final result = await _ref.read(archiveStoreProvider).list();
+    return result.fold(
+      (items) {
+        if (items.isEmpty) return ('The archive is empty.', false);
+        final data = [
+          for (final i in items)
+            {
+              'id': i.id,
+              'name': i.name,
+              'kind': i.kind.name,
+              'sizeBytes': i.sizeBytes,
+              'backedUp': i.isBackedUp,
+            }
+        ];
+        return (jsonEncode(data), false);
+      },
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(Object, bool)> _readArchiveItem(Map<String, dynamic> input) async {
+    final id = (input['id'] ?? '').toString();
+    final store = _ref.read(archiveStoreProvider);
+    final items = (await store.list()).valueOrNull ?? const <ArchiveItem>[];
+    final match = items.where((i) => i.id == id).toList();
+    if (match.isEmpty) return ('No archived item with id $id.', true);
+    final item = match.first;
+    final file = await store.fileFor(item);
+    if (!await file.exists()) {
+      return ('The file for "${item.name}" is missing.', true);
+    }
+
+    if (item.kind == ArchiveKind.image) {
+      final lower = item.name.toLowerCase();
+      if (lower.endsWith('.heic')) {
+        return ('Image "${item.name}" is HEIC, which I can\'t read directly. '
+            'Ask the user to re-add it as a JPEG/PNG if needed.', false);
+      }
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 4 * 1024 * 1024) {
+        return ('Image "${item.name}" is too large to read '
+            '(${(bytes.length / 1024 / 1024).toStringAsFixed(1)} MB).', false);
+      }
+      return ([
+        {'type': 'text', 'text': 'Archived image "${item.name}":'},
+        {
+          'type': 'image',
+          'source': {
+            'type': 'base64',
+            'media_type': _imageMediaType(lower),
+            'data': base64Encode(bytes),
+          },
+        },
+      ], false);
+    }
+
+    if (item.kind == ArchiveKind.file && _isTextFile(item.name)) {
+      try {
+        final text = await file.readAsString();
+        final capped = text.length > 12000
+            ? '${text.substring(0, 12000)}\n…(truncated)'
+            : text;
+        return ('Contents of "${item.name}":\n$capped', false);
+      } catch (_) {
+        return ('"${item.name}" could not be read as text.', false);
+      }
+    }
+
+    return ('"${item.name}" is a ${item.kind.name} (${item.sizeBytes} bytes) and '
+        'cannot be read as text here.', false);
+  }
+
+  String _imageMediaType(String lowerName) {
+    if (lowerName.endsWith('.png')) return 'image/png';
+    if (lowerName.endsWith('.gif')) return 'image/gif';
+    if (lowerName.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  bool _isTextFile(String name) {
+    final n = name.toLowerCase();
+    const ext = [
+      '.txt', '.md', '.csv', '.json', '.log', //
+      '.dart', '.yaml', '.yml', '.html', '.xml',
+    ];
+    return ext.any(n.endsWith);
   }
 
   /// Surfaces a confirmation request to the UI and awaits the user's decision.
@@ -353,10 +502,16 @@ class AssistantOrchestrator {
       allDay: input['all_day'] as bool? ?? false,
       location: input['location'] as String?,
       description: input['description'] as String?,
+      attendees: _emailList(input['attendees']),
     );
     final result = await _ref.read(calendarActionsProvider).add(command);
     return result.fold(
-      (event) => ('Created "${event.title}" (id ${event.id}).', false),
+      (event) {
+        final invited = command.attendees.isEmpty
+            ? ''
+            : ' Google invitations sent to ${command.attendees.join(', ')}.';
+        return ('Created "${event.title}" (id ${event.id}).$invited', false);
+      },
       (failure) => (failure.message, true),
     );
   }
@@ -370,12 +525,23 @@ class AssistantOrchestrator {
       allDay: input['all_day'] as bool? ?? false,
       location: input['location'] as String?,
       description: input['description'] as String?,
+      attendees: _emailList(input['attendees']),
     );
     final result = await _ref.read(calendarActionsProvider).update(command);
     return result.fold(
       (event) => ('Updated "${event.title}".', false),
       (failure) => (failure.message, true),
     );
+  }
+
+  /// Normalizes the tool's `attendees` argument (a JSON array, or null) into a
+  /// clean list of trimmed, non-empty email strings.
+  List<String> _emailList(dynamic raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final e in raw)
+        if (e.toString().trim().isNotEmpty) e.toString().trim(),
+    ];
   }
 
   Future<(String, bool)> _deleteEvent(Map<String, dynamic> input) async {
@@ -400,6 +566,15 @@ class AssistantOrchestrator {
         ];
         return (jsonEncode(data), false);
       },
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(String, bool)> _readDocument(Map<String, dynamic> input) async {
+    final id = input['document_id'] as String;
+    final result = await _ref.read(documentServiceProvider).getContent(id);
+    return result.fold(
+      (text) => (text.trim().isEmpty ? '(The document is empty.)' : text, false),
       (failure) => (failure.message, true),
     );
   }
@@ -467,13 +642,39 @@ class AssistantOrchestrator {
   }
 
   Future<(String, bool)> _sendEmail(Map<String, dynamic> input) async {
+    // Attach the chat file when Claude asks and one is present.
+    final attach =
+        input['attach_file'] == true ? _pendingAttachment : null;
     final result = await _ref.read(gmailActionsProvider).send(SendEmailCommand(
           to: input['to'] as String,
           subject: input['subject'] as String? ?? '',
           body: input['body'] as String? ?? '',
+          attachmentPath: attach?.path,
+          attachmentName: attach?.name,
         ));
     return result.fold(
-      (_) => ('Email sent to ${input['to']}.', false),
+      (_) => (
+        'Email sent to ${input['to']}'
+            '${attach != null ? ' with "${attach.name}" attached' : ''}.',
+        false
+      ),
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(String, bool)> _saveAttachmentToArchive(
+      Map<String, dynamic> input) async {
+    final att = _pendingAttachment;
+    if (att == null) {
+      return ('There is no attached file in this chat to save.', true);
+    }
+    final result =
+        await _ref.read(archiveStoreProvider).add(File(att.path), att.name);
+    return result.fold(
+      (item) {
+        _ref.invalidate(archiveListProvider);
+        return ('Saved "${item.name}" to the Archive.', false);
+      },
       (failure) => (failure.message, true),
     );
   }
@@ -509,7 +710,7 @@ class AssistantOrchestrator {
     return text.isEmpty ? 'Done.' : text;
   }
 
-  Future<String> _buildSystemPrompt() async {
+  Future<String> _buildSystemPrompt(AiAccessSettings access) async {
     final timezone = await _ref.read(deviceTimezoneProvider).name();
     final now = DateTime.now();
     final store = _ref.read(personalizationStoreProvider);
@@ -521,12 +722,21 @@ You are Sophie, an AI assistant embedded in a personal productivity app. You can
 manage the user's to-do tasks (list_tasks, create_task, complete_task,
 delete_task — use these for "remind me to…"/"I need to…" items that are tasks,
 not calendar events), their Google Calendar (list_events, create_event,
-update_event, delete_event), their Google Docs (list_documents, create_document,
-append_to_document), and their Gmail (list_emails, read_email, send_email,
+update_event, delete_event), their Google Docs (list_documents, read_document,
+create_document, append_to_document), and their Gmail (list_emails, read_email, send_email,
 reply_to_email). Use reply_to_email to answer an existing message in-thread, and
-send_email only for brand-new emails.
+send_email only for brand-new emails. You can also see the user's Archive of
+saved photos, videos, and files (list_archive, read_archive_item) — read an
+archived photo to view it, or a text file to read its contents.
 
-${_personalizationSection(profile, memories)}
+To INVITE someone to a meeting or event, always use create_event (or update_event
+to add guests to an existing one) with their emails in the "attendees" field —
+Google then sends a real calendar invitation with RSVP buttons. NEVER use
+send_email to write an invitation as plain text; that is not a real invite and
+the guest cannot RSVP or auto-add it to their calendar. Only fall back to
+send_email if the user explicitly says they want a plain email instead.
+
+${_accessSection(access)}${_personalizationSection(profile, memories)}
 
 Before any action that creates, edits, deletes, or sends something, first tell
 the user in one short sentence exactly what you are about to do, then perform it.
@@ -553,6 +763,16 @@ are not changing.
 After acting, briefly confirm what you did in the user's local timezone. If a
 request is ambiguous (e.g. which of several events), ask a short clarifying
 question instead of guessing.''';
+  }
+
+  /// Tells Claude which services the user has switched off, so it explains the
+  /// limit instead of pretending a withheld tool exists.
+  String _accessSection(AiAccessSettings access) {
+    final off = access.disabledLabels;
+    if (off.isEmpty) return '';
+    return 'The user has turned OFF your access to: ${off.join(', ')}. You have '
+        'no tools for those and must not claim to read or change them — if asked, '
+        'say that access is disabled in Profile → Sophie\'s access.\n\n';
   }
 
   String _personalizationSection(UserProfile? profile, List<String> memories) {

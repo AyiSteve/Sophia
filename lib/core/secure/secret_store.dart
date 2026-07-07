@@ -4,7 +4,7 @@
 /// Dependencies: flutter_secure_storage.
 library;
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_storage.dart';
 
 /// Known secret keys.
 class SecretKeys {
@@ -15,12 +15,12 @@ class SecretKeys {
 class SecretStore {
   const SecretStore();
 
-  static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  static const _storage = appSecureStorage;
 
   Future<String?> read(String key) => _storage.read(key: key);
 
   Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
+      _storage.writeSecure(key, value);
 
   Future<void> delete(String key) => _storage.delete(key: key);
 }

@@ -47,6 +47,12 @@ const List<Map<String, dynamic>> gmailTools = [
         'to': {'type': 'string', 'description': 'Recipient email address.'},
         'subject': {'type': 'string'},
         'body': {'type': 'string'},
+        'attach_file': {
+          'type': 'boolean',
+          'description':
+              'Set true to attach the file the user shared in this chat. Only '
+                  'works when an attachment is present.',
+        },
       },
       'required': ['to', 'subject', 'body'],
     },

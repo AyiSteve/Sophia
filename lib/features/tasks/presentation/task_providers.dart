@@ -9,17 +9,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/google_providers.dart';
 import '../../../core/result/result.dart';
 import '../../../core/telemetry/telemetry_service.dart';
-import '../data/task_service_impl.dart';
-import '../data/task_store.dart';
+import '../data/google_task_service_impl.dart';
+import '../data/google_tasks_gateway.dart';
 import '../domain/commands/task_commands.dart';
 import '../domain/entities/task.dart';
 import '../domain/services/task_service.dart';
 
-final _taskStoreProvider =
-    Provider<TaskStore>((ref) => TaskStore(ref.watch(firebaseAuthProvider)));
+final _tasksGatewayProvider = Provider<GoogleTasksGateway>(
+  (ref) => GoogleTasksGateway(ref.watch(googleApiClientProvider)),
+);
 
-final taskServiceProvider =
-    Provider<TaskService>((ref) => TaskServiceImpl(ref.watch(_taskStoreProvider)));
+/// Tasks are backed by the user's Google Tasks account (synced across devices).
+final taskServiceProvider = Provider<TaskService>(
+  (ref) => GoogleTaskServiceImpl(ref.watch(_tasksGatewayProvider)),
+);
 
 final tasksProvider = FutureProvider.autoDispose<List<Task>>((ref) async {
   final result = await ref.watch(taskServiceProvider).listTasks();

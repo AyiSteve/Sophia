@@ -11,7 +11,6 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../datetime/device_timezone.dart';
 import '../google/google_api_client.dart';
-import '../google/google_scopes.dart';
 
 /// The FirebaseAuth singleton.
 final firebaseAuthProvider = Provider<FirebaseAuth>(
@@ -23,10 +22,11 @@ final firebaseFirestoreProvider = Provider<FirebaseFirestore>(
   (ref) => FirebaseFirestore.instance,
 );
 
-/// A single GoogleSignIn configured with Sophie's OAuth scopes. Shared so the
-/// session used for sign-in is the same one used for API calls.
+/// A single shared GoogleSignIn. Configured with NO data scopes — sign-in only
+/// authenticates (email/profile). Feature scopes (Calendar/Gmail/Docs/etc.) are
+/// requested incrementally, the first time each feature is used.
 final googleSignInProvider = Provider<GoogleSignIn>(
-  (ref) => GoogleSignIn(scopes: GoogleScopes.all),
+  (ref) => GoogleSignIn(),
 );
 
 /// Brokers authenticated googleapis clients for all Google gateways.

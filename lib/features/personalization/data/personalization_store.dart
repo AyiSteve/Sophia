@@ -8,15 +8,15 @@ library;
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../../core/secure/secure_storage.dart';
 import '../domain/user_profile.dart';
 
 class PersonalizationStore {
   PersonalizationStore(this._auth);
 
   final FirebaseAuth _auth;
-  static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  static const _storage = appSecureStorage;
 
   /// Keep the most recent N memories so the prompt (and cost) stays bounded.
   static const int _memoryCap = 40;
@@ -38,7 +38,7 @@ class PersonalizationStore {
   Future<void> saveProfile(UserProfile profile) async {
     final uid = _uid;
     if (uid == null) return;
-    await _storage.write(key: 'profile_$uid', value: jsonEncode(profile.toJson()));
+    await _storage.writeSecure('profile_$uid', jsonEncode(profile.toJson()));
   }
 
   Future<List<String>> loadMemories() async {
@@ -64,6 +64,6 @@ class PersonalizationStore {
     final capped = updated.length > _memoryCap
         ? updated.sublist(updated.length - _memoryCap)
         : updated;
-    await _storage.write(key: 'memories_$uid', value: jsonEncode(capped));
+    await _storage.writeSecure('memories_$uid', jsonEncode(capped));
   }
 }

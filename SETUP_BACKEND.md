@@ -1,46 +1,77 @@
 # Sophie Backend — Claude Proxy (deploy guide)
 
-The app now calls Claude through **your** backend instead of asking each user for
-an API key. The `claudeProxy` Cloud Function holds Sophie's Anthropic key as a
-server secret, verifies the caller's Firebase Auth token, and forwards to Claude.
+All Claude requests go through the **`claudeProxy`** Cloud Function. The mobile
+app **never** holds the Anthropic API key — it authenticates with the signed-in
+user's Firebase ID token, and the function adds the key server-side from Google
+Secret Manager.
 
-Files: [functions/index.js](functions/index.js), [firebase.json](firebase.json),
-[.firebaserc](.firebaserc). App config: [lib/core/config/app_config.dart](lib/core/config/app_config.dart).
+**Security properties**
+- The Anthropic key lives only in **Secret Manager** (`ANTHROPIC_API_KEY`), never
+  in the app binary or the repo. The client has no key at all (proxy-only).
+- Every request is rejected unless it carries a **valid Firebase Auth** token.
+- The function logs **nothing** sensitive — no prompts, responses, keys, or uids.
+- It returns **only** Claude's response, or a generic safe error.
+
+Files: [functions/index.js](functions/index.js) (`claudeProxy`),
+[functions/package.json](functions/package.json). App config:
+[lib/core/config/secrets.dart](lib/core/config/secrets.dart) (`claudeProxyUrl`).
+
+## Prerequisites
+- **Firebase Blaze (pay-as-you-go) plan** — Cloud Functions can't deploy on the
+  free Spark plan. Firebase console → ⚙️ → Usage and billing → Modify plan.
+- **Firebase CLI**: `npm install -g firebase-tools` (or `npx firebase-tools …`).
+- Your **Anthropic API key** (`sk-ant-…`). Rotate the one shared earlier first —
+  assume it's compromised.
 
 ---
 
-## Prerequisites
-- **Firebase Blaze (pay-as-you-go) plan** — Cloud Functions cannot deploy on the
-  free Spark plan. Upgrade at: Firebase console → ⚙️ → Usage and billing → Modify plan.
-  (Blaze has a generous free tier; you only pay past it.)
-- **Firebase CLI**. The Homebrew one errored on Node 23 here — easiest is:
-  `npm install -g firebase-tools` (or run everything via `npx firebase-tools ...`).
-- Your **Anthropic API key** (the Sophie/company key, `sk-ant-…`).
+## Setup (one time)
 
-## Deploy (one time)
+### 1. Firebase login
 ```bash
 cd /Users/stevegwy/Project/StartUp/Sophie
-
-# 1. Log in (opens a browser)
-firebase login
-
-# 2. Store the company Anthropic key as a secret (paste when prompted)
-firebase functions:secrets:set ANTHROPIC_API_KEY
-
-# 3. Deploy the function
-firebase deploy --only functions
+firebase login          # opens a browser
+firebase use sophie-c2bf3   # if not already the default project
+cd functions && npm install && cd ..   # installs deps (incl. stripe)
 ```
-Deploy prints a URL like:
-`https://claudeproxy-xxxxxxxx-uc.a.run.app`  (or the classic
-`https://us-central1-sophie-c2bf3.cloudfunctions.net/claudeProxy`).
 
-## Point the app at it
-Copy that URL into [lib/core/config/app_config.dart](lib/core/config/app_config.dart)
-(`claudeProxyUrl`), **or** pass it at build time without editing code:
+### 2. Set the Anthropic secret
+Stores the key in Secret Manager — paste the key when prompted:
 ```bash
-flutter run --dart-define=CLAUDE_PROXY_URL=https://<your-deploy-url>
+firebase functions:secrets:set ANTHROPIC_API_KEY
 ```
-Then any signed-in Sophie user can use the assistant — no key needed.
+
+### 3. Deploy the function
+```bash
+firebase deploy --only functions:claudeProxy
+```
+Deploy prints the URL, e.g.
+`https://us-central1-sophie-c2bf3.cloudfunctions.net/claudeProxy`.
+If your project id differs, put that URL in `secrets.dart`'s `claudeProxyUrl`, or
+pass it at build time: `--dart-define=CLAUDE_PROXY_URL=https://…`.
+
+### 4. Test the proxy
+**a) Auth gate (no token → must be rejected):**
+```bash
+curl -i -X POST https://us-central1-sophie-c2bf3.cloudfunctions.net/claudeProxy \
+  -H "content-type: application/json" -d '{}'
+# Expect: HTTP/2 401  {"error":{"message":"Missing auth token"}}
+```
+
+**b) End-to-end (with a real Firebase user):** easiest is to just run the app,
+sign in with Google, and send Sophie a chat message — a reply means the proxy is
+working. To test with curl, grab a Firebase ID token for a test user (Firebase
+console → Authentication, or via the SDK) and:
+```bash
+TOKEN="<firebase-id-token>"
+curl -s -X POST https://us-central1-sophie-c2bf3.cloudfunctions.net/claudeProxy \
+  -H "authorization: Bearer $TOKEN" \
+  -H "content-type: application/json" \
+  -d '{"model":"claude-opus-4-8","max_tokens":64,"messages":[{"role":"user","content":"Say hi in 3 words."}]}'
+# Expect: Claude's JSON response with a "content" array.
+```
+
+**c) Confirm no key in the app:** `grep -r "sk-ant" lib/` returns nothing.
 
 ---
 
@@ -49,18 +80,17 @@ Then any signed-in Sophie user can use the assistant — no key needed.
    and the Claude request body.
 2. Function verifies the token (`admin.auth().verifyIdToken`) — rejects anyone
    not signed into Sophie.
-3. Function calls Anthropic with the server-held `ANTHROPIC_API_KEY` and returns
-   the response.
+3. Function calls Anthropic with the Secret-Manager key and returns the response
+   verbatim. No sensitive logging.
 
-## Subscriptions / abuse control (next steps)
-The function currently allows **any signed-in user**. To gate on a paid
-subscription, add a check in [functions/index.js](functions/index.js) at the
-marked `TODO(subscription)`:
-- **Custom claim**: set `subscriptionActive` on the user, check `decoded.subscriptionActive`.
-- **Firestore**: read `users/{uid}` and require an `entitled`/`plan` field.
-- Wire that flag from App Store / Play subscriptions (e.g. RevenueCat webhooks).
-Also consider a per-user **rate/usage cap** (Firestore counter) to bound cost,
-since every message is a billed Claude call.
+## Optional: gate on subscription / cap cost
+The function allows **any signed-in user**. To require a paid plan or cap usage,
+add a check at the marked spot in [functions/index.js](functions/index.js):
+read `users/{uid}.subscriptionTier` from Firestore and 402 if free, and/or keep a
+per-user daily token counter. (The app also enforces this client-side.)
 
 ## Rotating the key
-`firebase functions:secrets:set ANTHROPIC_API_KEY` again, then redeploy.
+```bash
+firebase functions:secrets:set ANTHROPIC_API_KEY   # paste the new key
+firebase deploy --only functions:claudeProxy
+```

@@ -9,8 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/auth/presentation/auth_providers.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
-import '../features/personalization/presentation/onboarding_screen.dart';
-import '../features/personalization/presentation/personalization_providers.dart';
+import '../features/security/presentation/app_lock_gate.dart';
 import 'main_shell.dart';
 
 class SophieApp extends ConsumerWidget {
@@ -33,25 +32,12 @@ class SophieApp extends ConsumerWidget {
       home: authState.when(
         loading: () => const _Splash(),
         error: (e, _) => Scaffold(body: Center(child: Text('Startup error: $e'))),
-        data: (user) =>
-            user == null ? const SignInScreen() : const _OnboardingGate(),
+        // Sign in → straight into the app (no onboarding form). Personalizing
+        // Sophie is optional, from Profile. Lock guards the signed-in app.
+        data: (user) => user == null
+            ? const SignInScreen()
+            : const AppLockGate(child: MainShell()),
       ),
-    );
-  }
-}
-
-/// Shows onboarding the first time, then the app. Fails open (to the app) if
-/// the profile can't be read, so a storage hiccup never locks the user out.
-class _OnboardingGate extends ConsumerWidget {
-  const _OnboardingGate();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final profile = ref.watch(userProfileProvider);
-    return profile.when(
-      loading: () => const _Splash(),
-      error: (_, __) => const MainShell(),
-      data: (p) => p == null ? const OnboardingScreen() : const MainShell(),
     );
   }
 }

@@ -1,19 +1,21 @@
-/// Purpose: Text + image input row at the bottom of the chat screen.
-/// Responsibilities: Manage the text field and an optional attached image
-/// (camera or photo library); emit both on submit.
-/// Dependencies: flutter, image_picker.
+/// Purpose: Text + attachment input row at the bottom of the chat screen.
+/// Responsibilities: Manage the text field and an optional attachment (photo,
+/// video, camera, or file); emit both on submit. Images are downscaled for
+/// vision; videos/files are referenced by path for Sophie to act on.
+/// Dependencies: flutter, image_picker, file_picker, PendingAttachment.
 library;
 
-import 'dart:typed_data';
-
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+
+import '../../../ai/domain/pending_attachment.dart';
 
 class ChatInputBar extends StatefulWidget {
   const ChatInputBar({super.key, required this.onSend});
 
-  /// Called with the trimmed text and an optional image when the user submits.
-  final void Function(String text, Uint8List? image, String? mediaType) onSend;
+  /// Called with the trimmed text and an optional attachment on submit.
+  final void Function(String text, PendingAttachment? attachment) onSend;
 
   @override
   State<ChatInputBar> createState() => _ChatInputBarState();
@@ -22,8 +24,7 @@ class ChatInputBar extends StatefulWidget {
 class _ChatInputBarState extends State<ChatInputBar> {
   final TextEditingController _controller = TextEditingController();
   final ImagePicker _picker = ImagePicker();
-  Uint8List? _image;
-  String? _mediaType;
+  PendingAttachment? _attachment;
 
   @override
   void dispose() {
@@ -31,7 +32,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
     super.dispose();
   }
 
-  Future<void> _pick(ImageSource source) async {
+  Future<void> _pickImage(ImageSource source) async {
     try {
       final file = await _picker.pickImage(
         source: source,
@@ -40,43 +41,84 @@ class _ChatInputBarState extends State<ChatInputBar> {
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
-      setState(() {
-        _image = bytes;
-        _mediaType =
-            (file.name.toLowerCase().endsWith('.png')) ? 'image/png' : 'image/jpeg';
-      });
+      final isPng = file.name.toLowerCase().endsWith('.png');
+      _set(PendingAttachment(
+        path: file.path,
+        name: file.name,
+        mime: isPng ? 'image/png' : 'image/jpeg',
+        isImage: true,
+        imageBytes: bytes,
+      ));
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not attach that image.')),
-        );
-      }
+      _error('Could not attach that image.');
+    }
+  }
+
+  Future<void> _pickVideo() async {
+    try {
+      final file = await _picker.pickVideo(source: ImageSource.gallery);
+      if (file == null) return;
+      _set(PendingAttachment(
+        path: file.path,
+        name: file.name,
+        mime: file.name.toLowerCase().endsWith('.mov')
+            ? 'video/quicktime'
+            : 'video/mp4',
+        isImage: false,
+      ));
+    } catch (_) {
+      _error('Could not attach that video.');
+    }
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final result = await FilePicker.pickFiles();
+      final picked = result?.files.single;
+      if (picked?.path == null) return;
+      _set(PendingAttachment(
+        path: picked!.path!,
+        name: picked.name,
+        mime: 'application/octet-stream',
+        isImage: false,
+      ));
+    } catch (_) {
+      _error('Could not attach that file.');
+    }
+  }
+
+  void _set(PendingAttachment a) => setState(() => _attachment = a);
+
+  void _error(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
   void _showAttachSheet() {
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.photo_camera),
-              title: const Text('Take photo'),
-              onTap: () {
-                Navigator.of(context).pop();
-                _pick(ImageSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library),
-              title: const Text('Choose from library'),
-              onTap: () {
-                Navigator.of(context).pop();
-                _pick(ImageSource.gallery);
-              },
-            ),
+            for (final (icon, label, action) in [
+              (Icons.photo_library, 'Photo from library',
+                  () => _pickImage(ImageSource.gallery)),
+              (Icons.photo_camera, 'Take a photo',
+                  () => _pickImage(ImageSource.camera)),
+              (Icons.video_library, 'Video from library', _pickVideo),
+              (Icons.insert_drive_file, 'Choose a file', _pickFile),
+            ])
+              ListTile(
+                leading: Icon(icon),
+                title: Text(label),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  action();
+                },
+              ),
           ],
         ),
       ),
@@ -85,13 +127,10 @@ class _ChatInputBarState extends State<ChatInputBar> {
 
   void _submit() {
     final text = _controller.text.trim();
-    if (text.isEmpty && _image == null) return;
-    widget.onSend(text, _image, _mediaType);
+    if (text.isEmpty && _attachment == null) return;
+    widget.onSend(text, _attachment);
     _controller.clear();
-    setState(() {
-      _image = null;
-      _mediaType = null;
-    });
+    setState(() => _attachment = null);
   }
 
   @override
@@ -101,44 +140,14 @@ class _ChatInputBarState extends State<ChatInputBar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_image != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 0, 0),
-                child: Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.memory(_image!,
-                          width: 72, height: 72, fit: BoxFit.cover),
-                    ),
-                    Positioned(
-                      right: 0,
-                      top: 0,
-                      child: GestureDetector(
-                        onTap: () => setState(() {
-                          _image = null;
-                          _mediaType = null;
-                        }),
-                        child: const CircleAvatar(
-                          radius: 11,
-                          backgroundColor: Colors.black54,
-                          child: Icon(Icons.close, size: 14, color: Colors.white),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          if (_attachment != null) _attachmentPreview(_attachment!),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
             child: Row(
               children: [
                 IconButton(
-                  tooltip: 'Attach image',
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  tooltip: 'Attach',
+                  icon: const Icon(Icons.attach_file),
                   onPressed: _showAttachSheet,
                 ),
                 Expanded(
@@ -165,6 +174,58 @@ class _ChatInputBarState extends State<ChatInputBar> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _attachmentPreview(PendingAttachment a) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 0, 0),
+        child: Stack(
+          children: [
+            if (a.isImage && a.imageBytes != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.memory(a.imageBytes!,
+                    width: 72, height: 72, fit: BoxFit.cover),
+              )
+            else
+              Container(
+                width: 200,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade200,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(a.mime.startsWith('video/')
+                        ? Icons.movie
+                        : Icons.insert_drive_file),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(a.name,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+              ),
+            Positioned(
+              right: 0,
+              top: 0,
+              child: GestureDetector(
+                onTap: () => setState(() => _attachment = null),
+                child: const CircleAvatar(
+                  radius: 11,
+                  backgroundColor: Colors.black54,
+                  child: Icon(Icons.close, size: 14, color: Colors.white),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

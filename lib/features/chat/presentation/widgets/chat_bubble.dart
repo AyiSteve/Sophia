@@ -45,6 +45,30 @@ class ChatBubble extends StatelessWidget {
                   child: Image.memory(message.image!, width: 220, fit: BoxFit.cover),
                 ),
               ),
+            if (message.attachmentLabel != null)
+              Padding(
+                padding: EdgeInsets.only(bottom: message.text.isEmpty ? 0 : 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.attach_file,
+                        size: 16,
+                        color: isUser ? scheme.onPrimary : scheme.onSurface),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        message.attachmentLabel!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontStyle: FontStyle.italic,
+                          color: isUser ? scheme.onPrimary : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (message.text.isNotEmpty)
               Text(
                 message.text,

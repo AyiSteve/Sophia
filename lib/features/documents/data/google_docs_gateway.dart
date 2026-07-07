@@ -10,6 +10,7 @@ import 'package:googleapis/docs/v1.dart' as gdocs;
 import 'package:googleapis/drive/v3.dart' as gdrive;
 
 import '../../../../core/google/google_api_client.dart';
+import '../../../../core/google/google_scopes.dart';
 import '../../../../core/result/failure.dart';
 import '../../../../core/result/result.dart';
 import '../domain/entities/sophie_document.dart';
@@ -373,7 +374,11 @@ class GoogleDocsGateway {
   Future<Result<T>> _withClients<T>(
     Future<Result<T>> Function(gdocs.DocsApi docs, gdrive.DriveApi drive) action,
   ) async {
-    final clientResult = await _apiClient.authenticatedClient();
+    final clientResult = await _apiClient.authenticatedClient(const [
+      GoogleScopes.documents,
+      GoogleScopes.driveMetadataReadonly,
+      GoogleScopes.driveFile,
+    ]);
     switch (clientResult) {
       case Err(:final failure):
         return Err(failure);

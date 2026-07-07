@@ -41,9 +41,9 @@ class AnthropicClient {
   final String model;
   final int maxTokens;
 
-  /// Sends one request. Uses a local Anthropic key (direct call) when one is set
-  /// in [Secrets] — for local dev — otherwise routes through Sophie's backend
-  /// proxy using the signed-in user's Firebase token.
+  /// Sends one request through Sophie's backend proxy. The app NEVER holds the
+  /// Anthropic key — it authenticates with the signed-in user's Firebase ID
+  /// token, and the proxy adds the key server-side.
   ///
   /// [model]/[maxTokens] override the defaults for this call (e.g. a cheaper
   /// model for background triage).
@@ -62,30 +62,16 @@ class AnthropicClient {
       if (tools.isNotEmpty) 'tools': tools,
     });
 
-    final localKey = Secrets.anthropicApiKey;
-    final useDirect = localKey.isNotEmpty;
-
-    final Uri url;
-    final Map<String, String> headers;
-    if (useDirect) {
-      url = Uri.parse('https://api.anthropic.com/v1/messages');
-      headers = {
-        'content-type': 'application/json',
-        'x-api-key': localKey,
-        'anthropic-version': '2023-06-01',
-      };
-    } else {
-      final user = _firebaseAuth.currentUser;
-      if (user == null) {
-        return const Err(AuthFailure('Sign in to use the assistant.'));
-      }
-      final token = await user.getIdToken();
-      url = Uri.parse(Secrets.claudeProxyUrl);
-      headers = {
-        'content-type': 'application/json',
-        'authorization': 'Bearer $token',
-      };
+    final user = _firebaseAuth.currentUser;
+    if (user == null) {
+      return const Err(AuthFailure('Sign in to use the assistant.'));
     }
+    final token = await user.getIdToken();
+    final url = Uri.parse(Secrets.claudeProxyUrl);
+    final headers = {
+      'content-type': 'application/json',
+      'authorization': 'Bearer $token',
+    };
 
     try {
       final response = await http.post(url, headers: headers, body: body);

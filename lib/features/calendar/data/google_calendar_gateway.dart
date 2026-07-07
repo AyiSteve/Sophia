@@ -8,6 +8,7 @@ import 'package:googleapis/calendar/v3.dart' as gcal;
 
 import '../../../../core/datetime/device_timezone.dart';
 import '../../../../core/google/google_api_client.dart';
+import '../../../../core/google/google_scopes.dart';
 import '../../../../core/result/failure.dart';
 import '../../../../core/result/result.dart';
 import '../domain/commands/calendar_commands.dart';
@@ -65,7 +66,13 @@ class GoogleCalendarGateway {
         reminderMinutes: command.reminderMinutes,
         recurrenceRule: command.recurrenceRule,
       );
-      final created = await api.events.insert(dto, _primaryCalendar);
+      // sendUpdates: 'all' tells Google to email invitations to any attendees;
+      // without it the event is created silently and guests are never notified.
+      final created = await api.events.insert(
+        dto,
+        _primaryCalendar,
+        sendUpdates: 'all',
+      );
       return _requireEntity(created);
     });
   }
@@ -85,8 +92,13 @@ class GoogleCalendarGateway {
         reminderMinutes: command.reminderMinutes,
         recurrenceRule: command.recurrenceRule,
       );
-      final updated =
-          await api.events.update(dto, _primaryCalendar, command.eventId);
+      // Notify attendees of the change (new time, location, guest list, etc.).
+      final updated = await api.events.update(
+        dto,
+        _primaryCalendar,
+        command.eventId,
+        sendUpdates: 'all',
+      );
       return _requireEntity(updated);
     });
   }
@@ -94,7 +106,8 @@ class GoogleCalendarGateway {
   /// Deletes the event with [eventId].
   Future<Result<void>> delete(String eventId) {
     return _withApi((api) async {
-      await api.events.delete(_primaryCalendar, eventId);
+      // Notify attendees the event was cancelled.
+      await api.events.delete(_primaryCalendar, eventId, sendUpdates: 'all');
       return const Success(null);
     });
   }
@@ -106,7 +119,8 @@ class GoogleCalendarGateway {
   Future<Result<T>> _withApi<T>(
     Future<Result<T>> Function(gcal.CalendarApi api) action,
   ) async {
-    final clientResult = await _apiClient.authenticatedClient();
+    final clientResult =
+        await _apiClient.authenticatedClient(const [GoogleScopes.calendar]);
     switch (clientResult) {
       case Err(:final failure):
         return Err(failure);

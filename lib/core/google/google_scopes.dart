@@ -32,6 +32,9 @@ class GoogleScopes {
   static const String gmailSend =
       'https://www.googleapis.com/auth/gmail.send';
 
+  /// Read/write the user's Google Tasks.
+  static const String tasks = 'https://www.googleapis.com/auth/tasks';
+
   /// All scopes requested for the MVP.
   ///
   /// TODO(incremental-auth): move Calendar/Drive/Docs/Gmail to lazy per-feature
@@ -43,5 +46,6 @@ class GoogleScopes {
     driveMetadataReadonly,
     gmailReadonly,
     gmailSend,
+    tasks,
   ];
 }
