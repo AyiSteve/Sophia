@@ -10,6 +10,7 @@ library;
 /// email here (lowercase) to grant them access. Keep this list small.
 const Set<String> kDeveloperEmails = {
   'gong.wenyisteve@gmail.com',
+  'steveng.gwy@gmail.com',
 };
 
 /// True when [email] belongs to a Sophie builder. Case-insensitive; never true

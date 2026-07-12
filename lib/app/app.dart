@@ -11,6 +11,7 @@ import '../features/auth/presentation/auth_providers.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
 import '../features/security/presentation/app_lock_gate.dart';
 import 'main_shell.dart';
+import 'sky.dart';
 
 class SophieApp extends ConsumerWidget {
   const SophieApp({super.key});
@@ -26,9 +27,16 @@ class SophieApp extends ConsumerWidget {
       localizationsDelegates: FlutterQuillLocalizations.localizationsDelegates,
       supportedLocales: FlutterQuillLocalizations.supportedLocales,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6750A4)),
+        colorScheme: sophieLightScheme,
+        scaffoldBackgroundColor: sophieDayBackground,
         useMaterial3: true,
       ),
+      darkTheme: ThemeData(
+        colorScheme: sophieDarkScheme,
+        scaffoldBackgroundColor: sophieNightBackground,
+        useMaterial3: true,
+      ),
+      themeMode: ThemeMode.system,
       home: authState.when(
         loading: () => const _Splash(),
         error: (e, _) => Scaffold(body: Center(child: Text('Startup error: $e'))),

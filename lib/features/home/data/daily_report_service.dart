@@ -19,6 +19,8 @@ import '../../calendar/domain/entities/calendar_event.dart';
 import '../../calendar/presentation/calendar_providers.dart';
 import '../../gmail/domain/entities/email_message.dart';
 import '../../gmail/presentation/gmail_providers.dart';
+import '../../goals/data/goal_store.dart';
+import '../../goals/domain/entities/goal.dart';
 import '../../privacy/presentation/ai_access_providers.dart';
 import '../../subscription/data/usage_gate.dart';
 
@@ -70,10 +72,18 @@ class DailyReportService {
           const [];
     }
 
-    if (events.isEmpty && emails.isEmpty) {
+    // Active goals are internal app data (not a Google service), so they're
+    // always available — this is what makes the briefing goal-aware.
+    final goals = ((await _ref.read(goalStoreProvider).list()).valueOrNull ??
+            const <Goal>[])
+        .where((g) => g.status == GoalStatus.active)
+        .toList();
+
+    if (events.isEmpty && emails.isEmpty && goals.isEmpty) {
       return const Success(
           "You're all clear — nothing on your calendar today and no new "
-          'important emails. A good day to get ahead.');
+          'important emails. A good day to get ahead — add a goal and Sophie '
+          'will help you make progress.');
     }
 
     final input = StringBuffer()
@@ -99,12 +109,32 @@ class DailyReportService {
       }
     }
 
+    input.writeln('\nActive goals and their next step:');
+    if (goals.isEmpty) {
+      input.writeln('(none)');
+    } else {
+      for (final g in goals) {
+        final step = g.nextStep;
+        final target = g.targetDate != null ? ' (by ${g.targetDate!.mediumDate})' : '';
+        input.writeln('- ${g.title}$target — next step: ${step ?? 'plan not made yet'}');
+      }
+    }
+
     const system =
-        'You are Sophie, a concise executive assistant. Write a SHORT daily '
-        'briefing (3-5 sentences or compact bullet points) summarizing what is '
-        'happening today and what the user should do or follow up on, based on '
-        "their calendar and unread emails below. Prioritize what's urgent or "
-        'time-sensitive. Be specific and actionable. No preamble, no sign-off.';
+        'You are Sophie, a life agent — not just an assistant. Write a SHORT '
+        'daily briefing (3-5 compact bullet points) covering what is happening '
+        'today and what the user should do, based on their calendar and unread '
+        'emails. Prioritize what is urgent or time-sensitive. THEN, if there are '
+        'active goals, end with a brief "Toward your goals:" line naming the '
+        'single most important next step to move a goal forward today (pick one, '
+        'keep the user moving). Be specific and actionable. No preamble, no '
+        'sign-off.\n\n'
+        'FORMAT: Each point on its own line starting with "- ". Do NOT prefix '
+        'points with a generic label like "Topic:", "Event:", or "Email:". '
+        'Instead, lead each point with its own key phrase wrapped in **double '
+        'asterisks** to bold it, then the detail — e.g. '
+        '"- **Team standup at 9am** — prep the sprint update". Use bold only for '
+        "that short lead-in.";
 
     final result = await _ref.read(anthropicClientProvider).createMessage(
           system: system,

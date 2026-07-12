@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/datetime/date_formatting.dart';
 import '../../../core/metrics/usage_metrics_service.dart';
 import '../../../core/providers/google_providers.dart';
 import '../../../core/result/failure.dart';
@@ -25,6 +26,8 @@ import '../../documents/domain/commands/document_commands.dart';
 import '../../documents/presentation/document_providers.dart';
 import '../../gmail/domain/commands/email_commands.dart';
 import '../../gmail/presentation/gmail_providers.dart';
+import '../../goals/data/goal_store.dart';
+import '../../goals/domain/entities/goal.dart';
 import '../../personalization/domain/user_profile.dart';
 import '../../personalization/presentation/personalization_providers.dart';
 import '../../tasks/domain/commands/task_commands.dart';
@@ -716,9 +719,15 @@ class AssistantOrchestrator {
     final store = _ref.read(personalizationStoreProvider);
     final profile = await store.loadProfile();
     final memories = await store.loadMemories();
+    final goals = ((await _ref.read(goalStoreProvider).list()).valueOrNull ??
+            const <Goal>[])
+        .where((g) => g.status == GoalStatus.active)
+        .toList();
 
     return '''
-You are Sophie, an AI assistant embedded in a personal productivity app. You can
+You are Sophie, a life agent embedded in a personal productivity app — you don't
+just answer questions, you help the user turn their goals into living plans and
+follow through until they are done. You can
 manage the user's to-do tasks (list_tasks, create_task, complete_task,
 delete_task — use these for "remind me to…"/"I need to…" items that are tasks,
 not calendar events), their Google Calendar (list_events, create_event,
@@ -738,7 +747,7 @@ send_email if the user explicitly says they want a plain email instead.
 
 ${_accessSection(access)}${_personalizationSection(profile, memories)}
 
-Before any action that creates, edits, deletes, or sends something, first tell
+${_goalsSection(goals)}Before any action that creates, edits, deletes, or sends something, first tell
 the user in one short sentence exactly what you are about to do, then perform it.
 The app will pop up an approval prompt for those actions — if the user declines,
 acknowledge it and do not retry. Read-only lookups (listing/reading) need no
@@ -773,6 +782,27 @@ question instead of guessing.''';
     return 'The user has turned OFF your access to: ${off.join(', ')}. You have '
         'no tools for those and must not claim to read or change them — if asked, '
         'say that access is disabled in Profile → Sophie\'s access.\n\n';
+  }
+
+  /// Gives Sophie awareness of the user's active goals + their next step, so in
+  /// any chat she can connect the conversation to what the user is trying to
+  /// achieve and nudge them forward. Goals are created/planned on the Goals
+  /// screen; here Sophie references them but does not mutate them.
+  String _goalsSection(List<Goal> goals) {
+    if (goals.isEmpty) return '';
+    final b = StringBuffer(
+        "The user's active goals (help connect your help to these and keep them "
+        'moving toward completion):\n');
+    for (final g in goals) {
+      final step = g.nextStep;
+      final target =
+          g.targetDate != null ? ' — target ${g.targetDate!.mediumDate}' : '';
+      b.writeln('- ${g.title}$target'
+          '${step != null ? ' (next step: $step)' : ' (no plan yet)'}');
+    }
+    b.writeln('When relevant, remind the user of the next step or suggest one; '
+        'they manage goals on the Goals screen.\n');
+    return b.toString();
   }
 
   String _personalizationSection(UserProfile? profile, List<String> memories) {

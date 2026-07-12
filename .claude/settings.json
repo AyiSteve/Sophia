@@ -120,7 +120,18 @@
       "Bash(git commit -q -m 'Sophie: Claude proxy, subscriptions, auth redesign, and app features *)",
       "Bash(git branch *)",
       "Bash(git remote *)",
-      "Bash(echo \"remote: $\\(git remote get-url origin\\)\")"
+      "Bash(echo \"remote: $\\(git remote get-url origin\\)\")",
+      "Bash(open -R build/ios/ipa/sophie.ipa)",
+      "Bash(cat)",
+      "Bash(pkill -f \"flutter build ipa\")",
+      "Bash(awk '{print $11, $12, $13}')",
+      "Bash(awk '{s+=$3} END {print \"xcodebuild CPU%:\", s+0}')",
+      "Bash(awk '{print $2, $11, $12, $13, $14, $15}')",
+      "Bash(kill -USR2 18105)",
+      "Bash(kill -USR1 18105)",
+      "Bash(grep -qiE \"Restarted application in [0-9].*ms\\\\.$|Error|Exception|Compiler message\" /private/tmp/claude-501/-Users-stevegwy-Project-StartUp-Sophie/ea8bc8df-7461-4757-827f-e92aaec96150/tasks/bu0t2pnoj.output)",
+      "Bash(git checkout *)",
+      "Bash(git commit -q -m 'Checkpoint: full app state before Active Plans navigation pivot *)"
     ],
     "additionalDirectories": [
       "/tmp"

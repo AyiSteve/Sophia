@@ -5,6 +5,7 @@ Sophie now writes two things to Cloud Firestore so the **Developer · Debug → 
 | Collection | Doc id | Fields | Written when |
 |---|---|---|---|
 | `users` | `{uid}` | `email`, `displayName`, `createdAt`, `lastSeen` | sign-in + each app launch |
+| `users/{uid}/goals` | `{goalId}` | goal title, why, target date, milestones, next actions | user adds/plans a goal |
 | `globalStats` | `summary` | `totalUsers` | first time a user is seen |
 | `globalUsage` | `YYYY-MM-DD` | `requests`, `inputTokens`, `outputTokens`, `costUsdMicros`, `newUsers` | each Claude call + new sign-up |
 
@@ -31,8 +32,10 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // A user may read/write only their own registry doc.
-    match /users/{uid} {
+    // A user may read/write only their own registry doc AND everything under it
+    // (e.g. their goals at users/{uid}/goals/*). The {document=**} recursive
+    // wildcard is required — rules do NOT cascade to subcollections without it.
+    match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 

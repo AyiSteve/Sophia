@@ -13,11 +13,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/metrics/usage_metrics_service.dart';
 import '../features/ai/data/email_monitor.dart';
+import '../features/archive/data/share_receiver.dart';
+import '../features/chat/presentation/chat_history_view.dart';
 import '../features/home/presentation/app_list_view.dart';
 import '../features/home/presentation/home_view.dart';
 import '../features/profile/presentation/profile_view.dart';
 
-enum _Tab { home, app, profile }
+enum _Tab { home, chat, app, profile }
 
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
@@ -29,6 +31,7 @@ class MainShell extends ConsumerStatefulWidget {
 class _MainShellState extends ConsumerState<MainShell> {
   _Tab _tab = _Tab.home;
   EmailMonitor? _monitor;
+  ShareReceiver? _shareReceiver;
 
   @override
   void initState() {
@@ -36,12 +39,17 @@ class _MainShellState extends ConsumerState<MainShell> {
     final monitor = ref.read(emailMonitorProvider);
     _monitor = monitor;
     monitor.start();
+    // Save files/photos/videos shared into Sophie from other apps → Archive.
+    final shareReceiver = ref.read(shareReceiverProvider);
+    _shareReceiver = shareReceiver;
+    unawaited(shareReceiver.start());
     unawaited(ref.read(usageMetricsServiceProvider).registerUser());
   }
 
   @override
   void dispose() {
     _monitor?.stop();
+    _shareReceiver?.stop();
     super.dispose();
   }
 
@@ -56,6 +64,7 @@ class _MainShellState extends ConsumerState<MainShell> {
             index: _tab.index,
             children: const [
               HomeView(),
+              ChatHistoryView(),
               AppListView(),
               ProfileView(),
             ],
@@ -105,7 +114,8 @@ class _NavPill extends StatelessWidget {
         children: [
           for (final (tab, label) in const [
             (_Tab.home, 'Home'),
-            (_Tab.app, 'APP'),
+            (_Tab.chat, 'Chat'),
+            (_Tab.app, 'Menu'),
             (_Tab.profile, 'Profile'),
           ])
             GestureDetector(
