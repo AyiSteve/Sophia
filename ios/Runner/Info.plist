@@ -55,6 +55,10 @@
 	<string>Sophie uses Face ID to lock the app so only you can open your email, calendar, and tasks.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Sophie uses your location to give you local, relevant help — weather, nearby places, and location-aware plans.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Sophie uses your location to give you local, relevant help — weather, nearby places, and location-aware plans.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>Sophie uses your location to give you local, relevant help — weather, nearby places, and location-aware plans.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Sophie accesses your photos so you can attach an image for the assistant to read.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
