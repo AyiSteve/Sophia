@@ -18,6 +18,9 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../../app/app.dart';
 import '../../ai/data/shared_link_processor.dart';
+import '../../lifeitem/data/capture_service.dart';
+import '../../lifeitem/domain/life_item.dart';
+import '../../lifeitem/presentation/life_item_providers.dart';
 import '../presentation/archive_providers.dart';
 
 final shareReceiverProvider = Provider<ShareReceiver>((ref) => ShareReceiver(ref));
@@ -70,17 +73,25 @@ class ShareReceiver {
   /// Discards the pending share (Cancel).
   void discard() => _ref.read(pendingShareProvider.notifier).state = null;
 
-  /// Commits the pending share (Save): media → Archive, links → summarized into
-  /// the Saved Links doc.
+  /// Commits the pending share (Save). Every item becomes a LifeItem (the new
+  /// spine). Media/files are also copied into the Archive file store; a link is
+  /// also summarized into the Saved Links doc (existing behavior preserved).
   Future<void> commit(List<SharedMediaFile> files) async {
     _ref.read(pendingShareProvider.notifier).state = null;
     final store = _ref.read(archiveStoreProvider);
+    final capture = _ref.read(captureServiceProvider);
     var savedAny = false;
     for (final f in files) {
       try {
         if (f.type == SharedMediaType.url || f.type == SharedMediaType.text) {
           final value = f.path.trim();
-          if (value.isNotEmpty) unawaited(_processLink(value));
+          if (value.isEmpty) continue;
+          // New: capture as a LifeItem (kind inferred). Existing: summarize.
+          unawaited(_ref
+              .read(captureActionsProvider)
+              .captureLink(value, source: CaptureSource.shareExtension));
+          unawaited(_processLink(value));
+          savedAny = true;
           continue;
         }
         final file = File(f.path);
@@ -90,22 +101,37 @@ class ShareReceiver {
         }
         final name = f.path.split('/').last;
         final result = await store.add(file, name);
-        result.fold(
-          (item) {
-            savedAny = true;
-            debugPrint('[SHARE] saved to archive: ${item.name}');
-          },
-          (failure) => debugPrint('[SHARE] save FAILED: ${failure.message}'),
-        );
+        final item = result.valueOrNull;
+        if (item != null) {
+          savedAny = true;
+          debugPrint('[SHARE] saved to archive: ${item.name}');
+          // New: a LifeItem referencing the stored file.
+          unawaited(capture.capture(RawCapture(
+            source: CaptureSource.shareExtension,
+            kind: _kindFor(f.type),
+            title: item.name,
+            attachments: [
+              {'storedName': item.storedName, 'archiveId': item.id}
+            ],
+          )));
+        } else {
+          debugPrint('[SHARE] save FAILED: ${result.failureOrNull?.message}');
+        }
       } catch (e) {
         debugPrint('[SHARE] exception: $e');
       }
     }
     if (savedAny) {
       _ref.invalidate(archiveListProvider);
-      showAppSnack('Saved to your Archive.');
+      showAppSnack('Saved to Sophie.');
     }
   }
+
+  LifeItemKind _kindFor(SharedMediaType type) => switch (type) {
+        SharedMediaType.image => LifeItemKind.image,
+        SharedMediaType.video => LifeItemKind.video,
+        _ => LifeItemKind.file,
+      };
 
   /// Sophie reads the shared link, summarizes it, and files it in the Saved
   /// Links doc — with a toast so the user knows what's happening.
