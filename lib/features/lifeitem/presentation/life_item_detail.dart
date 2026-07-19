@@ -53,6 +53,24 @@ class _DetailState extends ConsumerState<_Detail> {
   bool _busy = false;
   LifeItem get item => widget.item;
 
+  IconData _kindIcon(LifeItemKind kind) => switch (kind) {
+        LifeItemKind.link => Icons.link,
+        LifeItemKind.video => Icons.play_circle_outline,
+        LifeItemKind.product => Icons.shopping_bag_outlined,
+        LifeItemKind.pdf => Icons.picture_as_pdf_outlined,
+        LifeItemKind.image => Icons.image_outlined,
+        LifeItemKind.screenshot => Icons.crop_original,
+        LifeItemKind.voice => Icons.mic_none,
+        LifeItemKind.email => Icons.mail_outline,
+        LifeItemKind.event => Icons.event,
+        LifeItemKind.document => Icons.description_outlined,
+        LifeItemKind.recipe => Icons.restaurant_menu,
+        LifeItemKind.article => Icons.article_outlined,
+        LifeItemKind.place => Icons.place_outlined,
+        LifeItemKind.file => Icons.insert_drive_file_outlined,
+        LifeItemKind.note => Icons.sticky_note_2_outlined,
+      };
+
   /// The Drive view link of the first attachment stored in Drive, if any.
   String? get _driveLink {
     for (final a in item.attachments) {
@@ -77,20 +95,71 @@ class _DetailState extends ConsumerState<_Detail> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
-        Text(item.title,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        if (item.sourceUrl != null && item.sourceUrl!.isNotEmpty)
-          GestureDetector(
-            onTap: () => launchUrl(Uri.parse(item.sourceUrl!),
-                mode: LaunchMode.externalApplication),
-            child: Text(item.sourceUrl!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: scheme.primary, decoration: TextDecoration.underline)),
+        // Gradient hero header — kind badge + title + source.
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                scheme.primary.withOpacity(0.14),
+                scheme.secondary.withOpacity(0.14),
+              ],
+            ),
           ),
-        const SizedBox(height: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [scheme.primary, scheme.secondary],
+                  ),
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                        color: scheme.primary.withOpacity(0.35),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2)),
+                  ],
+                ),
+                child: Icon(_kindIcon(item.kind), color: scheme.onPrimary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.title,
+                        style: const TextStyle(
+                            fontSize: 19, fontWeight: FontWeight.w800, height: 1.2)),
+                    if (item.sourceUrl != null && item.sourceUrl!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      GestureDetector(
+                        onTap: () => launchUrl(Uri.parse(item.sourceUrl!),
+                            mode: LaunchMode.externalApplication),
+                        child: Text(item.sourceUrl!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.primary,
+                                decoration: TextDecoration.underline)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
 
         if (_driveLink != null) ...[
           Align(
@@ -217,18 +286,39 @@ class _DetailState extends ConsumerState<_Detail> {
       'reminder' => Icons.notifications_active_outlined,
       _ => Icons.check_circle_outline,
     };
-    return Card(
-      elevation: 0,
-      color: scheme.surfaceContainerHighest,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withOpacity(0.05),
+              blurRadius: 8,
+              offset: const Offset(0, 2)),
+        ],
+      ),
       child: ListTile(
-        leading: Icon(icon, color: scheme.primary),
-        title: Text((a['label'] ?? '').toString()),
-        subtitle: Text(type),
+        leading: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: [scheme.primary, scheme.secondary]),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: scheme.onPrimary, size: 19),
+        ),
+        title: Text((a['label'] ?? '').toString(),
+            style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(type, style: TextStyle(color: scheme.onSurfaceVariant)),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextButton(
+            FilledButton.tonal(
               onPressed: _busy ? null : () => _run(index),
+              style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 14)),
               child: const Text('Add'),
             ),
             IconButton(
