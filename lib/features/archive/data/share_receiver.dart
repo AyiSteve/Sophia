@@ -21,7 +21,10 @@ import '../../ai/data/shared_link_processor.dart';
 import '../../lifeitem/data/capture_service.dart';
 import '../../lifeitem/domain/life_item.dart';
 import '../../lifeitem/presentation/life_item_providers.dart';
+import '../domain/archive_item.dart';
 import '../presentation/archive_providers.dart';
+import 'archive_store.dart';
+import 'drive_archive.dart';
 
 final shareReceiverProvider = Provider<ShareReceiver>((ref) => ShareReceiver(ref));
 
@@ -79,7 +82,6 @@ class ShareReceiver {
   Future<void> commit(List<SharedMediaFile> files) async {
     _ref.read(pendingShareProvider.notifier).state = null;
     final store = _ref.read(archiveStoreProvider);
-    final capture = _ref.read(captureServiceProvider);
     var savedAny = false;
     for (final f in files) {
       try {
@@ -105,15 +107,8 @@ class ShareReceiver {
         if (item != null) {
           savedAny = true;
           debugPrint('[SHARE] saved to archive: ${item.name}');
-          // New: a LifeItem referencing the stored file.
-          unawaited(capture.capture(RawCapture(
-            source: CaptureSource.shareExtension,
-            kind: _kindFor(f.type),
-            title: item.name,
-            attachments: [
-              {'storedName': item.storedName, 'archiveId': item.id}
-            ],
-          )));
+          // New: upload to the user's Sophie Drive folder + LifeItem referencing it.
+          unawaited(_captureFileToDrive(store, item, f.type));
         } else {
           debugPrint('[SHARE] save FAILED: ${result.failureOrNull?.message}');
         }
@@ -132,6 +127,34 @@ class ShareReceiver {
         SharedMediaType.video => LifeItemKind.video,
         _ => LifeItemKind.file,
       };
+
+  /// Uploads the archived file to the user's Sophie Drive folder and creates a
+  /// LifeItem referencing it (falls back to the local copy if Drive is
+  /// unavailable).
+  Future<void> _captureFileToDrive(
+      ArchiveStore store, ArchiveItem item, SharedMediaType type) async {
+    final local = await store.fileFor(item);
+    final driveResult =
+        await _ref.read(driveArchiveProvider).uploadFile(local, item.name);
+    final driveRef = driveResult.valueOrNull;
+    if (driveRef == null) {
+      debugPrint('[SHARE] Drive upload failed: '
+          '${driveResult.failureOrNull?.message}');
+    }
+    await _ref.read(captureServiceProvider).capture(RawCapture(
+          source: CaptureSource.shareExtension,
+          kind: _kindFor(type),
+          title: item.name,
+          attachments: [
+            {
+              'storedName': item.storedName,
+              'archiveId': item.id,
+              if (driveRef != null) 'driveFileId': driveRef.id,
+              if (driveRef != null) 'driveLink': driveRef.link,
+            }
+          ],
+        ));
+  }
 
   /// Sophie reads the shared link, summarizes it, and files it in the Saved
   /// Links doc — with a toast so the user knows what's happening.

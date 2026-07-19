@@ -53,6 +53,15 @@ class _DetailState extends ConsumerState<_Detail> {
   bool _busy = false;
   LifeItem get item => widget.item;
 
+  /// The Drive view link of the first attachment stored in Drive, if any.
+  String? get _driveLink {
+    for (final a in item.attachments) {
+      final l = a['driveLink'];
+      if (l != null && l.toString().isNotEmpty) return l.toString();
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -82,6 +91,19 @@ class _DetailState extends ConsumerState<_Detail> {
                     color: scheme.primary, decoration: TextDecoration.underline)),
           ),
         const SizedBox(height: 12),
+
+        if (_driveLink != null) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () => launchUrl(Uri.parse(_driveLink!),
+                  mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.drive_folder_upload, size: 18),
+              label: const Text('Open in Drive'),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
 
         if (item.status == LifeItemStatus.enriching)
           Row(children: [
