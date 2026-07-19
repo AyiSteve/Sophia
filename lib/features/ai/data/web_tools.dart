@@ -33,9 +33,14 @@ Map<String, dynamic> webSearchTool({
 /// specific URL that appears in the conversation (articles, guides, PDFs) so
 /// Sophie can summarize it. Note: it can't read JavaScript-only pages (e.g. a
 /// TikTok/Instagram video), only their static content.
-Map<String, dynamic> webFetchTool() => {
+/// [maxUses] caps how many pages Sophie may fetch; [maxContentTokens] caps how
+/// much of each page enters the context window — both are cost controls. For
+/// automated enrichment keep these low (1 use, ~5k tokens); interactive chat
+/// can afford the fuller defaults.
+Map<String, dynamic> webFetchTool({int maxUses = 5, int? maxContentTokens}) => {
       'type': 'web_fetch_20250910',
       'name': 'web_fetch',
-      'max_uses': 5,
+      'max_uses': maxUses,
+      if (maxContentTokens != null) 'max_content_tokens': maxContentTokens,
       'citations': {'enabled': true},
     };

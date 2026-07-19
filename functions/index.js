@@ -323,16 +323,31 @@ async function analyzeItem(item, plans, apiKey) {
 
   let content = "";
   if (item.sourceUrl) content += `URL: ${item.sourceUrl}\n`;
-  if (item.rawContent) content += `Content: ${String(item.rawContent).trim()}\n`;
+  if (item.rawContent) {
+    // Cap pasted content so a huge note can't blow up the input.
+    content += `Content: ${String(item.rawContent).trim().slice(0, 8000)}\n`;
+  }
   if (!content) content = `Title: ${item.title || ""}`;
 
   const messages = [{role: "user", content}];
-  const tools = [
-    {type: "web_fetch_20250910", name: "web_fetch", max_uses: 5},
-    {type: "web_search_20250305", name: "web_search", max_uses: 5},
-  ];
+  // COST CONTROL: only attach the (expensive) web_fetch tool when there's
+  // actually a URL to read; a plain note needs no tools. Cap fetched page
+  // content (max_content_tokens) and uses so a big page can't balloon the
+  // bill, and drop web_search entirely — enrichment reads the given link, it
+  // doesn't need to browse the web.
+  const hasUrl = !!(item.sourceUrl && String(item.sourceUrl).length > 0);
+  const tools = hasUrl ? [
+    {
+      type: "web_fetch_20250910",
+      name: "web_fetch",
+      max_uses: 1,
+      max_content_tokens: 5000,
+    },
+  ] : undefined;
+  // With no tools there are no pause_turn rounds, so one pass suffices.
+  const maxRounds = hasUrl ? 3 : 1;
 
-  for (let round = 0; round < 5; round++) {
+  for (let round = 0; round < maxRounds; round++) {
     const resp = await fetch(ANTHROPIC_URL, {
       method: "POST",
       headers: {
@@ -341,11 +356,12 @@ async function analyzeItem(item, plans, apiKey) {
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-opus-4-8",
-        max_tokens: 1200,
+        // Haiku handles summarize/tag/connect well at ~1/5 the Opus price.
+        model: "claude-haiku-4-5",
+        max_tokens: 1000,
         system,
         messages,
-        tools,
+        ...(tools ? {tools} : {}),
       }),
     });
     if (!resp.ok) return null;

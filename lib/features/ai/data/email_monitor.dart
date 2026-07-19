@@ -50,7 +50,7 @@ class EmailMonitor {
   bool _seeded = false;
   bool _busy = false;
 
-  static const Duration _interval = Duration(seconds: 30);
+  static const Duration _interval = Duration(minutes: 2);
 
   /// Cheap model for background triage (the chat still uses the default Opus).
   static const String _triageModel = 'claude-haiku-4-5';

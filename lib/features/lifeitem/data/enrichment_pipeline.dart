@@ -163,14 +163,23 @@ valid JSON only.''';
     final messages = <Map<String, dynamic>>[
       {'role': 'user', 'content': content.toString()}
     ];
-    final tools = <Map<String, dynamic>>[webFetchTool(), webSearchTool()];
+    // COST CONTROL (mirrors the server enrichItem function): only attach the
+    // expensive web_fetch tool when there's a URL to read, cap its page
+    // content, and drop web_search — enrichment reads the given link, it
+    // doesn't browse. A plain note then needs no tools and a single pass.
+    final hasUrl = item.sourceUrl != null && item.sourceUrl!.isNotEmpty;
+    final tools = hasUrl
+        ? <Map<String, dynamic>>[webFetchTool(maxUses: 1, maxContentTokens: 5000)]
+        : const <Map<String, dynamic>>[];
+    final maxRounds = hasUrl ? 3 : 1;
 
-    for (var round = 0; round < 5; round++) {
+    for (var round = 0; round < maxRounds; round++) {
       final result = await _ref.read(anthropicClientProvider).createMessage(
+            model: 'claude-haiku-4-5', // Haiku handles enrich at ~1/5 the cost
             system: system,
             messages: messages,
             tools: tools,
-            maxTokens: 1200,
+            maxTokens: 1000,
           );
       final value = result.valueOrNull;
       if (value == null) return null;
