@@ -37,8 +37,28 @@ target 'Runner' do
   end
 end
 
+# Share Extension — no pods. The extension compiles the receive_sharing_intent
+# share controller from source (Share Extension/RSIShareViewController.swift +
+# SharedMedia.swift) so it doesn't link the Flutter-dependent plugin framework,
+# which can't build for an app extension in a release archive.
+target 'Share Extension' do
+  use_frameworks!
+  use_modular_headers!
+  inherit! :search_paths
+end
+
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
+    # receive_sharing_intent ships one plugin file that touches app-only APIs
+    # (addApplicationDelegate). That code isn't used inside the Share Extension,
+    # but the extension links the whole pod — so relax the app-extension-only
+    # check for this pod to let it compile. The extension only calls the
+    # RSIShareViewController path at runtime.
+    if target.name == 'receive_sharing_intent'
+      target.build_configurations.each do |config|
+        config.build_settings['APPLICATION_EXTENSION_API_ONLY'] = 'NO'
+      end
+    end
   end
 end

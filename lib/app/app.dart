@@ -13,6 +13,17 @@ import '../features/security/presentation/app_lock_gate.dart';
 import 'main_shell.dart';
 import 'sky.dart';
 
+/// App-wide messenger so background work (e.g. saving a shared link) can show a
+/// snackbar without a BuildContext.
+final rootScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
+
+/// Shows a brief app-wide snackbar from anywhere (no-op if no UI is mounted).
+void showAppSnack(String message) {
+  rootScaffoldMessengerKey.currentState
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
+
 class SophieApp extends ConsumerWidget {
   const SophieApp({super.key});
 
@@ -22,6 +33,7 @@ class SophieApp extends ConsumerWidget {
 
     return MaterialApp(
       title: 'Sophie',
+      scaffoldMessengerKey: rootScaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       // Required by flutter_quill (rich-text editor) widgets.
       localizationsDelegates: FlutterQuillLocalizations.localizationsDelegates,

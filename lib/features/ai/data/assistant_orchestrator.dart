@@ -26,8 +26,11 @@ import '../../documents/domain/commands/document_commands.dart';
 import '../../documents/presentation/document_providers.dart';
 import '../../gmail/domain/commands/email_commands.dart';
 import '../../gmail/presentation/gmail_providers.dart';
-import '../../goals/data/goal_store.dart';
-import '../../goals/domain/entities/goal.dart';
+import '../../location/data/location_service.dart';
+import '../../plans/data/plan_store.dart';
+import '../../plans/domain/entities/active_plan.dart';
+import '../../personalization/data/memory_store.dart';
+import '../../personalization/domain/user_memory.dart';
 import '../../personalization/domain/user_profile.dart';
 import '../../personalization/presentation/personalization_providers.dart';
 import '../../tasks/domain/commands/task_commands.dart';
@@ -46,6 +49,7 @@ import 'document_tools.dart';
 import 'gmail_tools.dart';
 import 'memory_tools.dart';
 import 'task_tools.dart';
+import 'web_tools.dart';
 
 /// Shared Claude client (proxy/direct), used by the orchestrator and the email
 /// monitor.
@@ -147,6 +151,10 @@ class AssistantOrchestrator {
     // Honor the user's per-service AI access switches: a disabled service's
     // tools are withheld entirely, so Claude cannot read or act on that data.
     final access = await _ref.read(aiAccessStoreProvider).load();
+    final timezone = await _ref.read(deviceTimezoneProvider).name();
+    final location = access.location
+        ? await _ref.read(locationServiceProvider).currentQuiet()
+        : null;
     final tools = <Map<String, dynamic>>[
       if (access.tasks) ...taskTools,
       if (access.calendar) ...calendarTools,
@@ -155,8 +163,17 @@ class AssistantOrchestrator {
       if (access.archive) ...archiveTools,
       if (_pendingAttachment != null) ...attachmentTools,
       ...memoryTools,
+      // Live web search + fetch (weather, news, reading a specific link) —
+      // Anthropic runs these server-side; always available (not private data).
+      webSearchTool(
+        timezone: timezone,
+        city: location?.city,
+        region: location?.region,
+        country: location?.country,
+      ),
+      webFetchTool(),
     ];
-    final system = await _buildSystemPrompt(access);
+    final system = await _buildSystemPrompt(access, location);
 
     for (var round = 0; round < _maxToolRounds; round++) {
       // Telemetry records only that an AI request happened + its outcome — never
@@ -190,6 +207,11 @@ class AssistantOrchestrator {
               .read(usageGateProvider)
               .record(value.inputTokens + value.outputTokens));
 
+          // A server tool (e.g. web_search) paused mid-turn: resend the paused
+          // assistant message unchanged to let Anthropic finish the search.
+          if (value.stopReason == 'pause_turn') {
+            continue;
+          }
           if (value.stopReason != 'tool_use') {
             return Success(_extractText(value.content));
           }
@@ -698,8 +720,9 @@ class AssistantOrchestrator {
   Future<(String, bool)> _remember(Map<String, dynamic> input) async {
     final note = (input['note'] ?? '').toString().trim();
     if (note.isEmpty) return ('Nothing to remember.', true);
-    await _ref.read(personalizationStoreProvider).addMemory(note);
-    return ('Remembered: $note', false);
+    final category = MemoryCategoryX.parse(input['category']);
+    await _ref.read(memoryStoreProvider).add(note, category);
+    return ('Remembered (${category.label.toLowerCase()}): $note', false);
   }
 
   String _extractText(List<dynamic> content) {
@@ -713,15 +736,18 @@ class AssistantOrchestrator {
     return text.isEmpty ? 'Done.' : text;
   }
 
-  Future<String> _buildSystemPrompt(AiAccessSettings access) async {
+  Future<String> _buildSystemPrompt(
+      AiAccessSettings access, DeviceLocation? location) async {
     final timezone = await _ref.read(deviceTimezoneProvider).name();
     final now = DateTime.now();
     final store = _ref.read(personalizationStoreProvider);
     final profile = await store.loadProfile();
-    final memories = await store.loadMemories();
-    final goals = ((await _ref.read(goalStoreProvider).list()).valueOrNull ??
-            const <Goal>[])
-        .where((g) => g.status == GoalStatus.active)
+    final memories =
+        (await _ref.read(memoryStoreProvider).list()).valueOrNull ??
+            const <UserMemory>[];
+    final plans = ((await _ref.read(planStoreProvider).list()).valueOrNull ??
+            const <ActivePlan>[])
+        .where((p) => p.status == PlanStatus.active)
         .toList();
 
     return '''
@@ -738,6 +764,19 @@ send_email only for brand-new emails. You can also see the user's Archive of
 saved photos, videos, and files (list_archive, read_archive_item) — read an
 archived photo to view it, or a text file to read its contents.
 
+You can also search the live web with web_search for anything current or beyond
+your training — weather, news, prices, sports scores, opening hours, travel
+info, or any fact you're unsure about. Use it whenever the user asks about
+up-to-date information or asks you to look something up, and briefly mention the
+source. Prefer web_search over guessing when something may have changed. To read
+a specific page or link the user gives you (an article, guide, recipe), use
+web_fetch and summarize it.
+
+When the user shares a link into Sophie, it is automatically read and summarized
+into a Google Doc titled "Sophie — Saved Links". When they ask about something
+they saved (a travel guide, article, idea), find and read that doc (list_documents
+then read_document) to recall it — and offer to turn it into a plan or next steps.
+
 To INVITE someone to a meeting or event, always use create_event (or update_event
 to add guests to an existing one) with their emails in the "attendees" field —
 Google then sends a real calendar invitation with RSVP buttons. NEVER use
@@ -747,15 +786,19 @@ send_email if the user explicitly says they want a plain email instead.
 
 ${_accessSection(access)}${_personalizationSection(profile, memories)}
 
-${_goalsSection(goals)}Before any action that creates, edits, deletes, or sends something, first tell
+${_plansSection(plans)}Before any action that creates, edits, deletes, or sends something, first tell
 the user in one short sentence exactly what you are about to do, then perform it.
 The app will pop up an approval prompt for those actions — if the user declines,
 acknowledge it and do not retry. Read-only lookups (listing/reading) need no
 announcement.
 
-When you learn a durable preference or fact about the user (how they like things
-done, key people, recurring routines), call the remember tool to save it for
-future conversations. Don't remember one-off details.
+You are a personal life assistant that genuinely LEARNS this person over time.
+As you talk and help, actively notice their likes, dislikes, routines, important
+people, and preferences — and call the remember tool (with a category) to save
+each one as you notice it, even when they don't ask you to. Then USE what you
+already know: tailor your suggestions, tone, plans, timing, and reminders to
+them, and never re-ask something you've already learned. Don't store one-off
+details or anything sensitive they wouldn't want kept.
 
 The user can attach an image (e.g. a photo of a flyer, whiteboard, or receipt).
 Read it and act on it — for example, extract an event's details to create a
@@ -764,6 +807,7 @@ calendar event, or pull out information they ask about.
 Current local date and time: ${now.toIso8601String()} (timezone: $timezone).
 Resolve relative times ("tomorrow", "next Tuesday at 3pm", "in an hour") against
 that current time, and pass concrete ISO 8601 local datetimes to the tools.
+${location != null && location.label.isNotEmpty ? 'The user is currently in ${location.label}. Use this for local, relevant help (weather, nearby places, "near me", travel) without asking where they are.\n' : ''}
 
 To edit or delete an event, first call list_events to find its id and current
 fields. update_event replaces every field, so include the existing values you
@@ -784,28 +828,28 @@ question instead of guessing.''';
         'say that access is disabled in Profile → Sophie\'s access.\n\n';
   }
 
-  /// Gives Sophie awareness of the user's active goals + their next step, so in
+  /// Gives Sophie awareness of the user's active plans + their next step, so in
   /// any chat she can connect the conversation to what the user is trying to
-  /// achieve and nudge them forward. Goals are created/planned on the Goals
+  /// achieve and nudge them forward. Plans are created/planned on the Plans
   /// screen; here Sophie references them but does not mutate them.
-  String _goalsSection(List<Goal> goals) {
-    if (goals.isEmpty) return '';
+  String _plansSection(List<ActivePlan> plans) {
+    if (plans.isEmpty) return '';
     final b = StringBuffer(
-        "The user's active goals (help connect your help to these and keep them "
+        "The user's active plans (help connect your help to these and keep them "
         'moving toward completion):\n');
-    for (final g in goals) {
-      final step = g.nextStep;
+    for (final p in plans) {
+      final step = p.nextStep?.title;
       final target =
-          g.targetDate != null ? ' — target ${g.targetDate!.mediumDate}' : '';
-      b.writeln('- ${g.title}$target'
+          p.targetDate != null ? ' — target ${p.targetDate!.mediumDate}' : '';
+      b.writeln('- ${p.title}$target'
           '${step != null ? ' (next step: $step)' : ' (no plan yet)'}');
     }
     b.writeln('When relevant, remind the user of the next step or suggest one; '
-        'they manage goals on the Goals screen.\n');
+        'they manage plans on the Plans screen.\n');
     return b.toString();
   }
 
-  String _personalizationSection(UserProfile? profile, List<String> memories) {
+  String _personalizationSection(UserProfile? profile, List<UserMemory> memories) {
     final b = StringBuffer();
     if (profile != null) {
       b.writeln('About the user:');
@@ -822,9 +866,14 @@ question instead of guessing.''';
       }
     }
     if (memories.isNotEmpty) {
-      b.writeln('\nThings you have learned about the user (memory):');
-      for (final m in memories) {
-        b.writeln('- $m');
+      b.writeln('\nWhat you have learned about the user over time (use this to '
+          'personalize everything, and keep it growing):');
+      for (final cat in MemoryCategory.values) {
+        final items = [
+          for (final m in memories)
+            if (m.category == cat) m.text,
+        ];
+        if (items.isNotEmpty) b.writeln('- ${cat.label}: ${items.join('; ')}');
       }
     }
     if (b.isEmpty) return 'You do not know much about this user yet.';

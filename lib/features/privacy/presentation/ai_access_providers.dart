@@ -36,10 +36,11 @@ class AiAccessController extends AsyncNotifier<AiAccessSettings> {
       AiService.tasks => current.copyWith(tasks: enabled),
       AiService.documents => current.copyWith(documents: enabled),
       AiService.archive => current.copyWith(archive: enabled),
+      AiService.location => current.copyWith(location: enabled),
     };
     state = AsyncData(updated);
     await ref.read(aiAccessStoreProvider).save(updated);
   }
 }
 
-enum AiService { calendar, gmail, tasks, documents, archive }
+enum AiService { calendar, gmail, tasks, documents, archive, location }

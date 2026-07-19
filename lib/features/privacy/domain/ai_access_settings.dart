@@ -12,6 +12,7 @@ class AiAccessSettings {
     this.tasks = true,
     this.documents = true,
     this.archive = true,
+    this.location = false,
   });
 
   final bool calendar;
@@ -20,12 +21,17 @@ class AiAccessSettings {
   final bool documents;
   final bool archive;
 
+  /// Whether Sophie may use the device's location (weather, "near me", local
+  /// plans). Off by default — an opt-in OS permission.
+  final bool location;
+
   AiAccessSettings copyWith({
     bool? calendar,
     bool? gmail,
     bool? tasks,
     bool? documents,
     bool? archive,
+    bool? location,
   }) =>
       AiAccessSettings(
         calendar: calendar ?? this.calendar,
@@ -33,6 +39,7 @@ class AiAccessSettings {
         tasks: tasks ?? this.tasks,
         documents: documents ?? this.documents,
         archive: archive ?? this.archive,
+        location: location ?? this.location,
       );
 
   Map<String, dynamic> toJson() => {
@@ -41,6 +48,7 @@ class AiAccessSettings {
         'tasks': tasks,
         'documents': documents,
         'archive': archive,
+        'location': location,
       };
 
   factory AiAccessSettings.fromJson(Map<String, dynamic> json) =>
@@ -50,6 +58,7 @@ class AiAccessSettings {
         tasks: json['tasks'] as bool? ?? true,
         documents: json['documents'] as bool? ?? true,
         archive: json['archive'] as bool? ?? true,
+        location: json['location'] as bool? ?? false,
       );
 
   /// Human-readable names of the services Sophie is currently NOT allowed to use.

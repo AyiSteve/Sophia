@@ -1,6 +1,8 @@
-/// Purpose: The "APP" tab — a searchable list of Sophie's feature areas
-/// (Calendar, Gmail, Tasks, Documents, Archive). Tapping one opens it full-screen.
-/// Responsibilities: filter + render the feature list; push the chosen feature.
+/// Purpose: The "Menu" tab — direct access to the underlying Google tools
+/// (Calendar, Gmail, Tasks, Documents, Archive) for when the user wants to work
+/// with a service directly. These are infrastructure Sophie also drives from
+/// inside plans; here they're browsable on demand.
+/// Responsibilities: filter + render the tool list; open the chosen tool.
 /// Dependencies: flutter, the feature views.
 library;
 
@@ -11,7 +13,6 @@ import '../../archive/presentation/archive_view.dart';
 import '../../calendar/presentation/calendar_view.dart';
 import '../../documents/presentation/documents_view.dart';
 import '../../gmail/presentation/gmail_view.dart';
-import '../../goals/presentation/goals_view.dart';
 import '../../tasks/presentation/tasks_view.dart';
 
 class _Feature {
@@ -24,8 +25,6 @@ class _Feature {
 }
 
 final List<_Feature> _features = [
-  _Feature('Goals', 'Turn goals into living plans', Icons.flag,
-      const Color(0xFF7C4DFF), (_) => const GoalsView()),
   _Feature('Calendar', 'Events, meetings, reminders', Icons.calendar_month,
       const Color(0xFF4285F4), (_) => const CalendarView()),
   _Feature('Gmail', 'Inbox, sent, compose', Icons.mail_outline,

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AppGroupId</key>
+	<string>group.com.sophie.sophie.share</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -32,6 +34,14 @@
 				<string>com.googleusercontent.apps.1017233346890-31728foakg3cn8ggk6ubl3tqhlutimah</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.sophie.sophie.sharemedia</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ShareMedia-com.sophie.sophie</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
@@ -43,6 +53,8 @@
 	<string>Sophie uses the camera so you can attach a photo for the assistant to read.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Sophie uses Face ID to lock the app so only you can open your email, calendar, and tasks.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Sophie uses your location to give you local, relevant help — weather, nearby places, and location-aware plans.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Sophie accesses your photos so you can attach an image for the assistant to read.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

@@ -19,21 +19,47 @@ class StartChatButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: SizedBox(
-          height: 56,
-          child: FilledButton.icon(
-            onPressed: () => _startNewChat(context, ref),
-            icon: const Icon(Icons.chat_bubble_outline),
-            label: const Text('Type to start',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-            style: FilledButton.styleFrom(
-              elevation: 6,
-              shape:
-                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(28),
+            onTap: () => _startNewChat(context, ref),
+            child: Ink(
+              height: 56,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [scheme.primary, scheme.secondary],
+                ),
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: scheme.primary.withOpacity(0.45),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.auto_awesome, color: scheme.onPrimary, size: 20),
+                    const SizedBox(width: 10),
+                    Text('Type to start',
+                        style: TextStyle(
+                            color: scheme.onPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

@@ -12,6 +12,8 @@ import '../../../core/config/developer_access.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../developer/presentation/developer_screen.dart';
 import '../../feedback/presentation/feedback_screen.dart';
+import '../../location/data/location_service.dart';
+import '../../personalization/presentation/memories_screen.dart';
 import '../../personalization/presentation/onboarding_screen.dart';
 import '../../personalization/presentation/personalization_providers.dart';
 import '../../privacy/presentation/ai_access_providers.dart';
@@ -66,6 +68,13 @@ class ProfileView extends ConsumerWidget {
           subtitle: const Text('How Sophie helps you, and what it remembers'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => openPersonalization(context, profile),
+        ),
+        ListTile(
+          leading: const Icon(Icons.auto_awesome),
+          title: const Text('What Sophie knows about you'),
+          subtitle: const Text('Likes, routines & preferences she has learned'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openMemories(context),
         ),
         ListTile(
           leading: const Icon(Icons.bug_report_outlined),
@@ -190,6 +199,28 @@ class _AiAccessSwitches extends ConsumerWidget {
             access.documents),
         tile(AiService.archive, Icons.folder_special, 'Archive',
             access.archive),
+        // Location asks the OS for permission the first time it's turned on.
+        SwitchListTile(
+          secondary: const Icon(Icons.location_on_outlined),
+          title: const Text('Location'),
+          subtitle: const Text('Local weather, nearby places & plans'),
+          value: access.location,
+          onChanged: (on) async {
+            if (!on) {
+              controller.setService(AiService.location, false);
+              return;
+            }
+            final result =
+                await ref.read(locationServiceProvider).requestAndFetch();
+            final failure = result.failureOrNull;
+            if (failure == null) {
+              controller.setService(AiService.location, true);
+            } else if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(failure.message)));
+            }
+          },
+        ),
       ],
     );
   }

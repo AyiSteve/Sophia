@@ -1,20 +1,30 @@
-/// Purpose: Receives files/photos/videos shared into Sophie from other apps (the
-/// iOS Share Sheet) and saves them straight into the Archive.
-/// Responsibilities: listen for the launch-share + the live share stream; copy
-/// each incoming file into the archive; refresh the list.
-/// Dependencies: receive_sharing_intent (needs the iOS Share Extension target —
-/// see SETUP_SHARE_EXTENSION.md), archive store.
+/// Purpose: Receives files/photos/videos/links shared into Sophie from other
+/// apps (the iOS Share Sheet). Rather than saving silently, an incoming share is
+/// held in [pendingShareProvider] so the UI can ask the user to Save or Cancel.
+/// On save: media/files go to the Archive; a link is read + summarized by Sophie
+/// into the "Saved Links" Google Doc.
+/// Responsibilities: listen for the launch-share + live share stream; stage the
+/// share for confirmation; commit the user's choice.
+/// Dependencies: receive_sharing_intent (needs the iOS Share Extension target),
+/// archive store, shared-link processor.
 library;
 
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
+import '../../../app/app.dart';
+import '../../ai/data/shared_link_processor.dart';
 import '../presentation/archive_providers.dart';
 
 final shareReceiverProvider = Provider<ShareReceiver>((ref) => ShareReceiver(ref));
+
+/// A share waiting for the user to confirm (Save / Cancel). Null when none.
+final pendingShareProvider =
+    StateProvider<List<SharedMediaFile>?>((ref) => null);
 
 class ShareReceiver {
   ShareReceiver(this._ref);
@@ -22,19 +32,25 @@ class ShareReceiver {
   final Ref _ref;
   StreamSubscription<List<SharedMediaFile>>? _sub;
 
-  /// Start listening. Handles both files that launched the app from the share
-  /// sheet and files shared while the app is already open.
+  /// Start listening. Handles both items that launched the app from the share
+  /// sheet and items shared while the app is already open. Incoming items are
+  /// staged for confirmation, not saved immediately.
   Future<void> start() async {
-    _sub ??= ReceiveSharingIntent.instance
-        .getMediaStream()
-        .listen(_handle, onError: (_) {});
+    debugPrint('[SHARE] start(): listening');
+    _sub ??= ReceiveSharingIntent.instance.getMediaStream().listen((files) {
+      debugPrint('[SHARE] stream fired: ${files.length} item(s)');
+      _stage(files);
+    }, onError: (e) => debugPrint('[SHARE] stream error: $e'));
     try {
       final initial = await ReceiveSharingIntent.instance.getInitialMedia();
+      debugPrint('[SHARE] getInitialMedia: ${initial.length} item(s)');
       if (initial.isNotEmpty) {
-        await _handle(initial);
+        _stage(initial);
         ReceiveSharingIntent.instance.reset();
       }
-    } catch (_) {/* extension not set up / nothing shared — ignore */}
+    } catch (e) {
+      debugPrint('[SHARE] getInitialMedia error: $e');
+    }
   }
 
   void stop() {
@@ -42,20 +58,63 @@ class ShareReceiver {
     _sub = null;
   }
 
-  /// Copies each shared media/file into the archive (skips shared text/urls).
-  Future<void> _handle(List<SharedMediaFile> files) async {
+  /// Puts the share in front of the user for a Save/Cancel decision.
+  void _stage(List<SharedMediaFile> files) {
+    if (files.isEmpty) return;
+    for (final f in files) {
+      debugPrint('[SHARE] staged type=${f.type.name} path=${f.path}');
+    }
+    _ref.read(pendingShareProvider.notifier).state = files;
+  }
+
+  /// Discards the pending share (Cancel).
+  void discard() => _ref.read(pendingShareProvider.notifier).state = null;
+
+  /// Commits the pending share (Save): media → Archive, links → summarized into
+  /// the Saved Links doc.
+  Future<void> commit(List<SharedMediaFile> files) async {
+    _ref.read(pendingShareProvider.notifier).state = null;
     final store = _ref.read(archiveStoreProvider);
     var savedAny = false;
     for (final f in files) {
-      if (f.type == SharedMediaType.text || f.type == SharedMediaType.url) {
-        continue;
+      try {
+        if (f.type == SharedMediaType.url || f.type == SharedMediaType.text) {
+          final value = f.path.trim();
+          if (value.isNotEmpty) unawaited(_processLink(value));
+          continue;
+        }
+        final file = File(f.path);
+        if (!await file.exists()) {
+          debugPrint('[SHARE] file missing: ${f.path}');
+          continue;
+        }
+        final name = f.path.split('/').last;
+        final result = await store.add(file, name);
+        result.fold(
+          (item) {
+            savedAny = true;
+            debugPrint('[SHARE] saved to archive: ${item.name}');
+          },
+          (failure) => debugPrint('[SHARE] save FAILED: ${failure.message}'),
+        );
+      } catch (e) {
+        debugPrint('[SHARE] exception: $e');
       }
-      final file = File(f.path);
-      if (!await file.exists()) continue;
-      final name = f.path.split('/').last;
-      final result = await store.add(file, name);
-      if (result.isSuccess) savedAny = true;
     }
-    if (savedAny) _ref.invalidate(archiveListProvider);
+    if (savedAny) {
+      _ref.invalidate(archiveListProvider);
+      showAppSnack('Saved to your Archive.');
+    }
+  }
+
+  /// Sophie reads the shared link, summarizes it, and files it in the Saved
+  /// Links doc — with a toast so the user knows what's happening.
+  Future<void> _processLink(String url) async {
+    showAppSnack('Sophie is reading and saving that link…');
+    final result = await _ref.read(sharedLinkProcessorProvider).saveAndSummarize(url);
+    final title = result.valueOrNull;
+    showAppSnack(title != null
+        ? 'Saved to your notes: $title'
+        : (result.failureOrNull?.message ?? 'Could not save that link.'));
   }
 }

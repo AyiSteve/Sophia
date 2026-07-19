@@ -11,16 +11,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// DAY — sunlight. Warm golden primary; sky-blue as the cool accent.
+/// DAY — sunlight. Soft, light golden primary; sky-blue as the cool accent.
 final ColorScheme sophieLightScheme = ColorScheme.fromSeed(
-  seedColor: const Color(0xFFF5A623),
+  seedColor: const Color(0xFFFFCB5C),
   brightness: Brightness.light,
 ).copyWith(
-  primary: const Color(0xFFEB9A08), // golden sun
-  onPrimary: const Color(0xFF2A1E00),
-  secondary: const Color(0xFF2E86DE), // sky accent
-  tertiary: const Color(0xFFFFC24D), // light sun
-  onTertiary: const Color(0xFF2A1E00),
+  primary: const Color(0xFFF5B93E), // light golden sun
+  onPrimary: const Color(0xFF3A2A00),
+  secondary: const Color(0xFF5CA8E6), // soft sky
+  tertiary: const Color(0xFFFFDA85), // pale sun
+  onTertiary: const Color(0xFF3A2A00),
 );
 
 /// NIGHT — the blue sky after sundown. Starlit blue primary on deep navy.
@@ -47,7 +47,7 @@ LinearGradient heroGradient(Brightness b) => b == Brightness.dark
     : const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFFFC53D), Color(0xFFF39B0C)],
+        colors: [Color(0xFFFFE6A3), Color(0xFFFFC85C)],
       );
 
 /// Text/icon color that reads on the hero gradient — dark on the bright sun,
@@ -73,10 +73,19 @@ class HeroCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final radius = BorderRadius.circular(20);
+    final glow = (brightness == Brightness.dark
+            ? const Color(0xFF16406E)
+            : const Color(0xFFF39B0C))
+        .withOpacity(0.38);
     final card = Container(
       constraints: BoxConstraints(minHeight: minHeight),
-      decoration:
-          BoxDecoration(borderRadius: radius, gradient: heroGradient(brightness)),
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: heroGradient(brightness),
+        boxShadow: [
+          BoxShadow(color: glow, blurRadius: 22, offset: const Offset(0, 10)),
+        ],
+      ),
       child: Stack(
         children: [
           if (brightness == Brightness.dark)

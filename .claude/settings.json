@@ -131,10 +131,19 @@
       "Bash(kill -USR1 18105)",
       "Bash(grep -qiE \"Restarted application in [0-9].*ms\\\\.$|Error|Exception|Compiler message\" /private/tmp/claude-501/-Users-stevegwy-Project-StartUp-Sophie/ea8bc8df-7461-4757-827f-e92aaec96150/tasks/bu0t2pnoj.output)",
       "Bash(git checkout *)",
-      "Bash(git commit -q -m 'Checkpoint: full app state before Active Plans navigation pivot *)"
+      "Bash(git commit -q -m 'Checkpoint: full app state before Active Plans navigation pivot *)",
+      "Bash(awk '{print \"flutter run PID:\", $2}')",
+      "Bash(open ios/Runner.xcworkspace)",
+      "Bash(cd /Users/stevegwy/Project/StartUp/Sophie; echo \"=== project objectVersion ===\"; grep -m1 \"objectVersion\" ios/Runner.xcodeproj/project.pbxproj; echo \"=== compatibility versions known to xcodeproj 1.27.0 ===\"; grep -rE \"'?7[0-9]'? =>|COMPATIBILITY_VERSION|Xcode 1[0-9]\" /opt/homebrew/Cellar/cocoapods/1.16.2_1/libexec/gems/xcodeproj-1.27.0/lib/xcodeproj/constants.rb 2>/dev/null | head -30)",
+      "Read(//opt/homebrew/Cellar/cocoapods/1.16.2_1/libexec/gems/xcodeproj-1.27.0/lib/xcodeproj/**)",
+      "Bash(kill 74642)",
+      "Bash(osascript -e 'tell application \"Xcode\" to quit')",
+      "Bash(awk '/97C146ED1CF9000F007C117D \\\\/\\\\* Runner \\\\*\\\\/ = \\\\{/,/^\\\\t\\\\t\\\\};/' ios/Runner.xcodeproj/project.pbxproj)",
+      "WebFetch(domain:docs.anthropic.com)"
     ],
     "additionalDirectories": [
-      "/tmp"
+      "/tmp",
+      "/opt/homebrew/Cellar/cocoapods/1.16.2_1/libexec/gems/xcodeproj-1.27.0/lib/xcodeproj"
     ]
   }
 }
