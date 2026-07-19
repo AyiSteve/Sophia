@@ -11,6 +11,7 @@ const {defineSecret, defineString} = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const admin = require("firebase-admin");
 const Stripe = require("stripe");
+const crypto = require("crypto");
 
 admin.initializeApp();
 
@@ -240,45 +241,114 @@ exports.enrichItem = onDocumentCreated(
             .map((p) => ({id: p.id, title: p.title}));
       } catch (e) { /* ignore */ }
 
-      let parsed = null;
+      const apiKey = ANTHROPIC_API_KEY.value();
+
+      // --- Layered enrichment: cheap first, AI ONLY if needed --------------
+      // 1) small processing (canonicalize + hash), 2) shared-cache lookup,
+      // 3) OpenGraph cheap-enrich, 4) AI on miss, 5) store to the shared cache.
+      const hasUrl = !!(item.sourceUrl && String(item.sourceUrl).length > 0);
+      let tierA = null; // content understanding — shareable + cacheable
+      let cacheRef = null;
+      let cacheHit = false;
+      let source = "note-ai";
+
       try {
-        parsed = await analyzeItem(item, plans, ANTHROPIC_API_KEY.value());
+        if (hasUrl) {
+          const canonical = canonicalizeUrl(item.sourceUrl);
+          cacheRef = db.doc(`enrichments/${hashKey(canonical)}`);
+          const cached = await cacheRef.get();
+          if (cached.exists) {
+            tierA = cached.data();
+            cacheHit = true;
+            source = "cache";
+          } else {
+            const og = await fetchOgMeta(canonical);
+            if (og && og.title && og.desc && og.desc.length >= 60) {
+              // Rich metadata → understand from the short OG text (tiny call).
+              source = "og-ai";
+              tierA = await analyzeContent(
+                  {text: ogText(og, canonical)}, item, plans, apiKey);
+              if (!tierA) {
+                tierA = ogToTierA(og, item); // AI hiccup → raw OG, still $0
+                source = "og-raw";
+              }
+            } else {
+              // No usable metadata (e.g. a JS-only video page) → let Claude read.
+              source = "ai-fetch";
+              tierA = await analyzeContent({url: canonical}, item, plans, apiKey);
+            }
+          }
+        } else {
+          // A note: hash its text so identical notes reuse one result.
+          cacheRef = db.doc(`enrichments/${hashKey(String(item.rawContent))}`);
+          const cached = await cacheRef.get();
+          if (cached.exists) {
+            tierA = cached.data();
+            cacheHit = true;
+            source = "cache";
+          } else {
+            tierA = await analyzeContent(
+                {text: String(item.rawContent).slice(0, 8000)},
+                item, plans, apiKey);
+          }
+        }
       } catch (e) {
-        logger.error("enrichItem: analyze failed");
+        logger.error("enrichItem: understand failed");
       }
-      if (!parsed) {
+      logger.info(`enrichItem: source=${source} cacheHit=${cacheHit}`);
+
+      if (!tierA) {
         await ref.update({status: "needs_review", updatedAt: now()});
         return;
       }
 
-      const strs = (v) => Array.isArray(v) ?
-        v.map((e) => String(e).trim()).filter((s) => s.length) : [];
-      const projectIds = (Array.isArray(parsed.projectMatches) ?
-        parsed.projectMatches : [])
+      // Cache the shareable content understanding for the next capture.
+      if (cacheRef && !cacheHit) {
+        try {
+          await cacheRef.set({
+            kind: tierA.kind || null,
+            title: (tierA.title && String(tierA.title).trim()) || null,
+            summary: (tierA.summary && String(tierA.summary).trim()) || null,
+            keyPoints: strs(tierA.keyPoints),
+            tags: strs(tierA.tags),
+            people: strs(tierA.people),
+            locations: strs(tierA.locations),
+            lifeAreas: strs(tierA.lifeAreas).filter((a) => LIFE_AREAS.includes(a)),
+            suggestedActions: normActions(tierA.suggestedActions),
+            createdAt: now(),
+          });
+        } catch (e) { /* cache is best-effort */ }
+      }
+
+      // Tier B (personal): connect to THIS user's plans. A fresh AI analysis
+      // already returned matches; a cache hit needs a tiny match call — but
+      // only if the user actually has plans (otherwise skip AI entirely).
+      let projectMatches = Array.isArray(tierA.projectMatches) ?
+        tierA.projectMatches : [];
+      if (cacheHit && plans.length > 0) {
+        try {
+          const m = await matchPlans(tierA, plans, apiKey);
+          if (m && Array.isArray(m.projectMatches)) {
+            projectMatches = m.projectMatches;
+          }
+        } catch (e) { /* leave unmatched */ }
+      }
+      const projectIds = projectMatches
           .filter((m) => m && (m.confidence || 0) >= 0.6 && m.projectId)
           .map((m) => String(m.projectId));
-      const actions = (Array.isArray(parsed.suggestedActions) ?
-        parsed.suggestedActions : [])
-          .filter((a) => a && a.type)
-          .map((a) => ({
-            type: String(a.type),
-            label: String(a.label || ""),
-            payload: (a.payload && typeof a.payload === "object") ? a.payload : {},
-            status: "suggested",
-          }));
 
       const update = {
         status: "enriched",
-        kind: parsed.kind || item.kind,
-        title: (parsed.title && String(parsed.title).trim()) || item.title,
-        summary: (parsed.summary && String(parsed.summary).trim()) || null,
-        keyPoints: strs(parsed.keyPoints),
-        tags: strs(parsed.tags),
-        people: strs(parsed.people),
-        locations: strs(parsed.locations),
-        lifeAreas: strs(parsed.lifeAreas).filter((a) => LIFE_AREAS.includes(a)),
+        kind: tierA.kind || item.kind,
+        title: (tierA.title && String(tierA.title).trim()) || item.title,
+        summary: (tierA.summary && String(tierA.summary).trim()) || null,
+        keyPoints: strs(tierA.keyPoints),
+        tags: strs(tierA.tags),
+        people: strs(tierA.people),
+        locations: strs(tierA.locations),
+        lifeAreas: strs(tierA.lifeAreas).filter((a) => LIFE_AREAS.includes(a)),
         projectIds,
-        suggestedActions: actions,
+        suggestedActions: normActions(tierA.suggestedActions),
         updatedAt: now(),
       };
       await ref.update(update);
@@ -290,26 +360,155 @@ exports.enrichItem = onDocumentCreated(
     },
 );
 
+/** Normalizes a value into a trimmed, non-empty string array. */
+function strs(v) {
+  return Array.isArray(v) ?
+    v.map((e) => String(e).trim()).filter((s) => s.length) : [];
+}
+
+/** Normalizes the model's suggestedActions into stored action objects. */
+function normActions(v) {
+  return (Array.isArray(v) ? v : [])
+      .filter((a) => a && a.type)
+      .map((a) => ({
+        type: String(a.type),
+        label: String(a.label || ""),
+        payload: (a.payload && typeof a.payload === "object") ? a.payload : {},
+        status: "suggested",
+      }));
+}
+
+// Query params that are pure tracking noise — dropped so the same link always
+// hashes to one cache key regardless of where it was shared from.
+const TRACKING_PARAMS = [
+  /^utm_/i, /^fbclid$/i, /^gclid$/i, /^igshid$/i, /^igsh$/i, /^mc_/i,
+  /^ref$/i, /^ref_/i, /^si$/i, /^feature$/i, /^spm$/i, /^_hsenc$/i, /^_hsmi$/i,
+];
+
 /**
- * Calls the Anthropic Messages API to enrich one item, looping over web-tool
- * pause_turn rounds, and returns the parsed JSON (or null).
- * @param {object} item LifeItem data.
+ * Canonicalizes a URL: lowercase host, strip the fragment + tracking params,
+ * drop a trailing slash — so equivalent links share one cache entry.
+ * @param {string} raw The raw URL.
+ * @return {string} Canonical URL (or the trimmed input if unparseable).
+ */
+function canonicalizeUrl(raw) {
+  try {
+    const u = new URL(String(raw).trim());
+    u.hash = "";
+    u.hostname = u.hostname.toLowerCase();
+    const keep = [];
+    for (const [k, v] of u.searchParams) {
+      if (!TRACKING_PARAMS.some((re) => re.test(k))) keep.push([k, v]);
+    }
+    u.search = "";
+    keep.sort((a, b) => a[0].localeCompare(b[0]));
+    for (const [k, v] of keep) u.searchParams.append(k, v);
+    const s = u.toString();
+    // Drop a trailing slash on the path so "/x" and "/x/" share a cache key.
+    return s.replace(/\/(\?|$)/, "$1").replace(/\/$/, "");
+  } catch (e) {
+    return String(raw).trim();
+  }
+}
+
+/** SHA-1 hex of a string — the shared-cache document id. */
+function hashKey(s) {
+  return crypto.createHash("sha1").update(String(s)).digest("hex");
+}
+
+/** Decodes the handful of HTML entities that appear in meta tags. */
+function decodeEntities(s) {
+  return String(s)
+      .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&quot;/g, "\"").replace(/&#0?39;/g, "'").replace(/&#x27;/gi, "'")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
+}
+
+/**
+ * Fetches a page and extracts its OpenGraph/meta info WITHOUT any AI. Returns
+ * null on non-HTML, error, or timeout — the caller then falls back to AI.
+ * @param {string} url Canonical URL.
+ * @return {Promise<object|null>} {title, desc, siteName, image} or null.
+ */
+async function fetchOgMeta(url) {
+  try {
+    const resp = await fetch(url, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(8000),
+      headers: {"user-agent": "Mozilla/5.0 (compatible; SophieBot/1.0)"},
+    });
+    if (!resp.ok) return null;
+    const ct = resp.headers.get("content-type") || "";
+    if (!ct.includes("text/html")) return null;
+    const html = (await resp.text()).slice(0, 200000);
+    const meta = (prop) => {
+      const re = new RegExp(
+          `<meta[^>]+(?:property|name)=["']${prop}["'][^>]*>`, "i");
+      const tag = html.match(re);
+      if (!tag) return null;
+      const c = tag[0].match(/content=["']([^"']*)["']/i);
+      return c ? decodeEntities(c[1]).trim() : null;
+    };
+    const titleTag = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+    const title = meta("og:title") ||
+      (titleTag ? decodeEntities(titleTag[1]).trim() : null);
+    const desc = meta("og:description") || meta("description");
+    return {
+      title: title || null,
+      desc: desc || null,
+      siteName: meta("og:site_name"),
+      image: meta("og:image"),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Builds a compact text blob from OpenGraph metadata for the model. */
+function ogText(og, url) {
+  return [
+    `Title: ${og.title}`,
+    og.siteName ? `Site: ${og.siteName}` : null,
+    `Description: ${og.desc}`,
+    `URL: ${url}`,
+  ].filter(Boolean).join("\n");
+}
+
+/** Raw OpenGraph → Tier A shape, used when the (tiny) AI call fails. */
+function ogToTierA(og, item) {
+  return {
+    kind: item.kind || "link",
+    title: og.title,
+    summary: og.desc,
+    keyPoints: [], tags: [], people: [], locations: [], lifeAreas: [],
+    suggestedActions: [], projectMatches: [],
+  };
+}
+
+const ENRICH_KINDS = [
+  "note", "link", "video", "product", "pdf", "image", "screenshot", "voice",
+  "email", "event", "document", "recipe", "article", "place", "file",
+].join("|");
+
+/**
+ * The main enrichment AI call (Haiku). Understands content from either provided
+ * [input.text] (cheap, no tools) or [input.url] (web_fetch, capped) and returns
+ * full parsed JSON incl. plan matches + suggested actions, or null.
+ * @param {{text?: string, url?: string}} input Content source.
+ * @param {object} item LifeItem (for a kind hint).
  * @param {Array} plans Active plans [{id,title}].
  * @param {string} apiKey Anthropic API key.
  * @return {Promise<object|null>} Parsed enrichment JSON.
  */
-async function analyzeItem(item, plans, apiKey) {
+async function analyzeContent(input, item, plans, apiKey) {
   const projectList = plans
       .map((p) => `{"id":"${p.id}","title":${JSON.stringify(p.title)}}`)
       .join(",");
-  const kinds = [
-    "note", "link", "video", "product", "pdf", "image", "screenshot", "voice",
-    "email", "event", "document", "recipe", "article", "place", "file",
-  ].join("|");
   const system =
-    "You are Sophie's enrichment engine. The user sent an item to save. Read it " +
-    "(use web_fetch if a URL is given) and return ONLY a JSON object, no prose:\n" +
-    `{"kind":"${kinds}","title":"short title","summary":"2-3 sentences",` +
+    "You are Sophie's enrichment engine. The user sent an item to save. " +
+    "Understand it and return ONLY a JSON object, no prose:\n" +
+    `{"kind":"${ENRICH_KINDS}","title":"short title","summary":"2-3 sentences",` +
     "\"keyPoints\":[\"up to 5 real takeaways\"],\"tags\":[\"3-6 lowercase tags\"]," +
     "\"people\":[],\"locations\":[]," +
     `"lifeAreas":[subset of ${JSON.stringify(LIFE_AREAS)}],` +
@@ -321,31 +520,15 @@ async function analyzeItem(item, plans, apiKey) {
     "video needing the app), still give a title/kind and say so briefly — do NOT " +
     "invent facts. Output valid JSON only.";
 
-  let content = "";
-  if (item.sourceUrl) content += `URL: ${item.sourceUrl}\n`;
-  if (item.rawContent) {
-    // Cap pasted content so a huge note can't blow up the input.
-    content += `Content: ${String(item.rawContent).trim().slice(0, 8000)}\n`;
-  }
-  if (!content) content = `Title: ${item.title || ""}`;
-
+  const useUrl = !input.text && !!input.url;
+  const content = useUrl ? `URL: ${input.url}` : String(input.text || "");
   const messages = [{role: "user", content}];
-  // COST CONTROL: only attach the (expensive) web_fetch tool when there's
-  // actually a URL to read; a plain note needs no tools. Cap fetched page
-  // content (max_content_tokens) and uses so a big page can't balloon the
-  // bill, and drop web_search entirely — enrichment reads the given link, it
-  // doesn't need to browse the web.
-  const hasUrl = !!(item.sourceUrl && String(item.sourceUrl).length > 0);
-  const tools = hasUrl ? [
-    {
-      type: "web_fetch_20250910",
-      name: "web_fetch",
-      max_uses: 1,
-      max_content_tokens: 5000,
-    },
+  // web_fetch ONLY when we must read a page ourselves (no cheap text); capped.
+  const tools = useUrl ? [
+    {type: "web_fetch_20250910", name: "web_fetch",
+      max_uses: 1, max_content_tokens: 5000},
   ] : undefined;
-  // With no tools there are no pause_turn rounds, so one pass suffices.
-  const maxRounds = hasUrl ? 3 : 1;
+  const maxRounds = useUrl ? 3 : 1;
 
   for (let round = 0; round < maxRounds; round++) {
     const resp = await fetch(ANTHROPIC_URL, {
@@ -356,7 +539,6 @@ async function analyzeItem(item, plans, apiKey) {
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        // Haiku handles summarize/tag/connect well at ~1/5 the Opus price.
         model: "claude-haiku-4-5",
         max_tokens: 1000,
         system,
@@ -368,18 +550,64 @@ async function analyzeItem(item, plans, apiKey) {
     const data = await resp.json();
     messages.push({role: "assistant", content: data.content || []});
     if (data.stop_reason === "pause_turn") continue;
-    const text = (data.content || [])
-        .filter((b) => b.type === "text").map((b) => b.text).join("");
-    const s = text.indexOf("{");
-    const e = text.lastIndexOf("}");
-    if (s < 0 || e <= s) return null;
-    try {
-      return JSON.parse(text.slice(s, e + 1));
-    } catch (err) {
-      return null;
-    }
+    return parseJsonObject(data.content);
   }
   return null;
+}
+
+/**
+ * Tier B: a tiny AI call that matches an already-understood item to the user's
+ * plans (used on a cache hit, when re-analysis would be wasteful).
+ * @param {object} tierA Cached content understanding.
+ * @param {Array} plans Active plans [{id,title}].
+ * @param {string} apiKey Anthropic API key.
+ * @return {Promise<object|null>} {projectMatches:[...]} or null.
+ */
+async function matchPlans(tierA, plans, apiKey) {
+  const projectList = plans
+      .map((p) => `{"id":"${p.id}","title":${JSON.stringify(p.title)}}`)
+      .join(",");
+  const system =
+    "Given a saved item and the user's active projects, return ONLY JSON " +
+    "{\"projectMatches\":[{\"projectId\":\"id\",\"confidence\":0..1}]}. " +
+    `Projects: [${projectList}]. Only match a project if truly related; ` +
+    "return an empty array if none fit. Output valid JSON only.";
+  const content = [
+    `Title: ${tierA.title || ""}`,
+    `Summary: ${tierA.summary || ""}`,
+    `Tags: ${strs(tierA.tags).join(", ")}`,
+  ].join("\n");
+  const resp = await fetch(ANTHROPIC_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: "claude-haiku-4-5",
+      max_tokens: 300,
+      system,
+      messages: [{role: "user", content}],
+    }),
+  });
+  if (!resp.ok) return null;
+  const data = await resp.json();
+  return parseJsonObject(data.content);
+}
+
+/** Extracts the first JSON object from Claude text content blocks (or null). */
+function parseJsonObject(contentBlocks) {
+  const text = (contentBlocks || [])
+      .filter((b) => b.type === "text").map((b) => b.text).join("");
+  const s = text.indexOf("{");
+  const e = text.lastIndexOf("}");
+  if (s < 0 || e <= s) return null;
+  try {
+    return JSON.parse(text.slice(s, e + 1));
+  } catch (err) {
+    return null;
+  }
 }
 
 /**
