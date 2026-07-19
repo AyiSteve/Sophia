@@ -7,4 +7,4 @@ library;
 /// sends push notifications. Flip this to `true` AFTER you deploy the functions,
 /// so the client stops enriching (no double work / double cost) and relies on
 /// the server. Leave `false` until then so the app enriches on-device.
-const bool kServerSideEnrichment = false;
+const bool kServerSideEnrichment = true;
