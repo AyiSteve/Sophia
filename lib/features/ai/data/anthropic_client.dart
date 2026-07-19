@@ -16,7 +16,8 @@ import '../../../core/result/failure.dart';
 import '../../../core/result/result.dart';
 
 /// Parsed Claude response: raw content blocks, stop reason, model, and token
-/// usage (for cost monitoring).
+/// usage (for cost monitoring). [cacheReadTokens]/[cacheWriteTokens] report
+/// prompt-cache activity (reads are billed at ~0.1×, writes at ~1.25×).
 class AnthropicResponse {
   const AnthropicResponse({
     required this.content,
@@ -24,6 +25,8 @@ class AnthropicResponse {
     required this.model,
     required this.inputTokens,
     required this.outputTokens,
+    this.cacheReadTokens = 0,
+    this.cacheWriteTokens = 0,
   });
 
   final List<dynamic> content;
@@ -31,6 +34,8 @@ class AnthropicResponse {
   final String model;
   final int inputTokens;
   final int outputTokens;
+  final int cacheReadTokens;
+  final int cacheWriteTokens;
 }
 
 class AnthropicClient {
@@ -47,19 +52,36 @@ class AnthropicClient {
   ///
   /// [model]/[maxTokens] override the defaults for this call (e.g. a cheaper
   /// model for background triage).
+  ///
+  /// COST: pass [systemBlocks] (a list of `{type:text,...}` blocks, one of them
+  /// carrying `cache_control`) instead of [system] to cache a large static
+  /// system prefix, and set [cacheTools] to cache the tool schemas. In a
+  /// multi-round tool loop these blocks are otherwise re-billed every round;
+  /// caching drops repeats to ~10% price.
   Future<Result<AnthropicResponse>> createMessage({
-    required String system,
+    String? system,
+    List<Map<String, dynamic>>? systemBlocks,
     required List<Map<String, dynamic>> messages,
     required List<Map<String, dynamic>> tools,
     String? model,
     int? maxTokens,
+    bool cacheTools = false,
   }) async {
+    // Add a cache breakpoint to the last tool so the whole tool array is cached.
+    var toolsField = tools;
+    if (cacheTools && tools.isNotEmpty) {
+      toolsField = [...tools];
+      final last = Map<String, dynamic>.from(toolsField.last)
+        ..['cache_control'] = {'type': 'ephemeral'};
+      toolsField[toolsField.length - 1] = last;
+    }
     final body = jsonEncode({
       'model': model ?? this.model,
       'max_tokens': maxTokens ?? this.maxTokens,
-      'system': system,
+      if (systemBlocks != null) 'system': systemBlocks
+      else if (system != null) 'system': system,
       'messages': messages,
-      if (tools.isNotEmpty) 'tools': tools,
+      if (toolsField.isNotEmpty) 'tools': toolsField,
     });
 
     final user = _firebaseAuth.currentUser;
@@ -93,6 +115,12 @@ class AnthropicClient {
         model: json['model'] as String? ?? this.model,
         inputTokens: usage is Map ? (usage['input_tokens'] as int? ?? 0) : 0,
         outputTokens: usage is Map ? (usage['output_tokens'] as int? ?? 0) : 0,
+        cacheReadTokens: usage is Map
+            ? (usage['cache_read_input_tokens'] as int? ?? 0)
+            : 0,
+        cacheWriteTokens: usage is Map
+            ? (usage['cache_creation_input_tokens'] as int? ?? 0)
+            : 0,
       ));
     } catch (e) {
       return Err(NetworkFailure('Assistant request failed: $e'));

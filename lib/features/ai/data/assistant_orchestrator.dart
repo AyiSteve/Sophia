@@ -171,9 +171,20 @@ class AssistantOrchestrator {
         region: location?.region,
         country: location?.country,
       ),
-      webFetchTool(),
+      // Cap fetched page size so a huge article can't balloon a chat turn.
+      webFetchTool(maxUses: 3, maxContentTokens: 10000),
     ];
-    final system = await _buildSystemPrompt(access, location);
+    final (staticSystem, dynamicSystem) =
+        await _buildSystemPrompt(access, location);
+    // Cache the large static system prefix; keep the volatile datetime uncached.
+    final systemBlocks = <Map<String, dynamic>>[
+      {
+        'type': 'text',
+        'text': staticSystem,
+        'cache_control': {'type': 'ephemeral'},
+      },
+      {'type': 'text', 'text': dynamicSystem},
+    ];
 
     for (var round = 0; round < _maxToolRounds; round++) {
       // Telemetry records only that an AI request happened + its outcome — never
@@ -181,9 +192,10 @@ class AssistantOrchestrator {
       final result =
           await _ref.read(telemetryServiceProvider).track('ai.message', () {
         return _client.createMessage(
-          system: system,
+          systemBlocks: systemBlocks,
           messages: _messages,
           tools: tools,
+          cacheTools: true,
         );
       });
 
@@ -736,7 +748,12 @@ class AssistantOrchestrator {
     return text.isEmpty ? 'Done.' : text;
   }
 
-  Future<String> _buildSystemPrompt(
+  /// Builds the system prompt as (static, dynamic). The static half — all the
+  /// instructions plus the user's profile/memories/plans — is stable within a
+  /// conversation, so it's sent as a cached block. Only the volatile bits
+  /// (current datetime, location) go in the dynamic half, which is re-sent
+  /// cheaply each turn. This keeps the large prefix out of per-round re-billing.
+  Future<(String, String)> _buildSystemPrompt(
       AiAccessSettings access, DeviceLocation? location) async {
     final timezone = await _ref.read(deviceTimezoneProvider).name();
     final now = DateTime.now();
@@ -750,7 +767,7 @@ class AssistantOrchestrator {
         .where((p) => p.status == PlanStatus.active)
         .toList();
 
-    return '''
+    final staticSystem = '''
 You are Sophie, a life agent embedded in a personal productivity app — you don't
 just answer questions, you help the user turn their goals into living plans and
 follow through until they are done. You can
@@ -804,10 +821,9 @@ The user can attach an image (e.g. a photo of a flyer, whiteboard, or receipt).
 Read it and act on it — for example, extract an event's details to create a
 calendar event, or pull out information they ask about.
 
-Current local date and time: ${now.toIso8601String()} (timezone: $timezone).
 Resolve relative times ("tomorrow", "next Tuesday at 3pm", "in an hour") against
-that current time, and pass concrete ISO 8601 local datetimes to the tools.
-${location != null && location.label.isNotEmpty ? 'The user is currently in ${location.label}. Use this for local, relevant help (weather, nearby places, "near me", travel) without asking where they are.\n' : ''}
+the current date/time given at the end of this prompt, and pass concrete ISO 8601
+local datetimes to the tools.
 
 To edit or delete an event, first call list_events to find its id and current
 fields. update_event replaces every field, so include the existing values you
@@ -816,6 +832,19 @@ are not changing.
 After acting, briefly confirm what you did in the user's local timezone. If a
 request is ambiguous (e.g. which of several events), ask a short clarifying
 question instead of guessing.''';
+
+    // Volatile context — kept out of the cached block so it can change per turn
+    // without invalidating the cache.
+    final locationLine = location != null && location.label.isNotEmpty
+        ? 'The user is currently in ${location.label}. Use this for local, '
+            'relevant help (weather, nearby places, "near me", travel) without '
+            'asking where they are.\n'
+        : '';
+    final dynamicSystem =
+        'Current local date and time: ${now.toIso8601String()} '
+        '(timezone: $timezone).\n$locationLine';
+
+    return (staticSystem, dynamicSystem);
   }
 
   /// Tells Claude which services the user has switched off, so it explains the
