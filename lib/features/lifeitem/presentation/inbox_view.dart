@@ -11,8 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/greeting_header.dart';
 import '../../../core/datetime/date_formatting.dart';
-import '../data/capture_service.dart';
 import '../domain/life_item.dart';
+import 'life_item_detail.dart';
 import 'life_item_providers.dart';
 
 class InboxView extends ConsumerWidget {
@@ -149,8 +149,13 @@ class _ItemCard extends ConsumerWidget {
               maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: Text(subtitle,
               maxLines: 2, overflow: TextOverflow.ellipsis),
-          trailing: Text(kindLabel(item.kind),
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+          trailing: item.status == LifeItemStatus.enriching
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.chevron_right),
+          onTap: () => openLifeItem(context, item.id),
         ),
       ),
     );

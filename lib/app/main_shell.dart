@@ -19,6 +19,7 @@ import '../features/archive/data/share_receiver.dart';
 import '../features/chat/presentation/chat_history_view.dart';
 import '../features/home/presentation/app_list_view.dart';
 import '../features/home/presentation/today_view.dart';
+import '../features/lifeitem/data/enrichment_pipeline.dart';
 import '../features/lifeitem/presentation/inbox_view.dart';
 import '../features/profile/presentation/profile_view.dart';
 
@@ -47,6 +48,8 @@ class _MainShellState extends ConsumerState<MainShell> {
     _shareReceiver = shareReceiver;
     unawaited(shareReceiver.start());
     unawaited(ref.read(usageMetricsServiceProvider).registerUser());
+    // Catch up on any captures that haven't been understood yet.
+    unawaited(ref.read(enrichmentPipelineProvider).enrichPending());
   }
 
   @override

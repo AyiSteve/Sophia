@@ -4,10 +4,13 @@
 /// Dependencies: flutter_riverpod, repository + capture service.
 library;
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/result/result.dart';
 import '../data/capture_service.dart';
+import '../data/enrichment_pipeline.dart';
 import '../data/life_item_repository.dart';
 import '../domain/life_item.dart';
 
@@ -25,23 +28,37 @@ class CaptureActions {
 
   CaptureService get _capture => _ref.read(captureServiceProvider);
 
-  /// Capture a pasted/shared link (kind inferred lightly from the host).
+  /// Capture a pasted/shared link (kind inferred lightly from the host), then
+  /// kick off enrichment in the background.
   Future<Result<LifeItem>> captureLink(String url,
-          {CaptureSource source = CaptureSource.inApp}) =>
-      _capture.capture(RawCapture(
-        source: source,
-        kind: _kindForUrl(url),
-        url: url.trim(),
-      ));
+      {CaptureSource source = CaptureSource.inApp}) async {
+    final result = await _capture.capture(RawCapture(
+      source: source,
+      kind: _kindForUrl(url),
+      url: url.trim(),
+    ));
+    _enrich(result);
+    return result;
+  }
 
-  /// Capture a plain note.
+  /// Capture a plain note, then enrich it in the background.
   Future<Result<LifeItem>> captureNote(String text,
-          {CaptureSource source = CaptureSource.inApp}) =>
-      _capture.capture(RawCapture(
-        source: source,
-        kind: LifeItemKind.note,
-        text: text.trim(),
-      ));
+      {CaptureSource source = CaptureSource.inApp}) async {
+    final result = await _capture.capture(RawCapture(
+      source: source,
+      kind: LifeItemKind.note,
+      text: text.trim(),
+    ));
+    _enrich(result);
+    return result;
+  }
+
+  void _enrich(Result<LifeItem> result) {
+    final item = result.valueOrNull;
+    if (item != null) {
+      unawaited(_ref.read(enrichmentPipelineProvider).enrich(item));
+    }
+  }
 
   Future<Result<void>> delete(String id) =>
       _ref.read(lifeItemRepositoryProvider).delete(id);

@@ -13,6 +13,9 @@ import '../../../app/greeting_header.dart';
 import '../../../app/sky.dart';
 import '../../chat/presentation/open_chat.dart';
 import '../../chat/presentation/start_chat_button.dart';
+import '../../lifeitem/domain/life_item.dart';
+import '../../lifeitem/presentation/life_item_detail.dart';
+import '../../lifeitem/presentation/life_item_providers.dart';
 import '../../plans/domain/entities/active_plan.dart';
 import '../../plans/presentation/plan_providers.dart';
 import '../../plans/presentation/plan_view.dart';
@@ -34,6 +37,7 @@ class TodayView extends ConsumerWidget {
             GreetingHeader(),
             _DailyReportCard(),
             SizedBox(height: 20),
+            _RecommendedActions(),
             _PlanNextSteps(),
           ],
         ),
@@ -41,6 +45,61 @@ class TodayView extends ConsumerWidget {
           alignment: Alignment.bottomCenter,
           child: StartChatButton(),
         ),
+      ],
+    );
+  }
+}
+
+/// Things Sophie recommends acting on, pulled from enriched inbox items.
+class _RecommendedActions extends ConsumerWidget {
+  const _RecommendedActions();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final items = ref.watch(lifeItemsProvider).valueOrNull ?? const <LifeItem>[];
+    final recs = <(LifeItem, String)>[];
+    for (final item in items) {
+      for (final a in item.suggestedActions) {
+        if ((a['status'] ?? 'suggested') == 'suggested') {
+          recs.add((item, (a['label'] ?? '').toString()));
+          break;
+        }
+      }
+      if (recs.length >= 4) break;
+    }
+    if (recs.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Recommended by Sophie',
+            style: TextStyle(
+                fontSize: 16, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+        const SizedBox(height: 8),
+        for (final (item, label) in recs)
+          Card(
+            elevation: 0,
+            color: scheme.surfaceContainerHighest,
+            margin: const EdgeInsets.only(bottom: 8),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: ListTile(
+              leading: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [scheme.primary, scheme.secondary]),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.auto_awesome, color: scheme.onPrimary, size: 20),
+              ),
+              title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openLifeItem(context, item.id),
+            ),
+          ),
+        const SizedBox(height: 20),
       ],
     );
   }
