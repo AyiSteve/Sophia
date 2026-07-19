@@ -6,6 +6,7 @@
  * to supply their own key. Only authenticated Sophie users may call it.
  */
 const {onRequest} = require("firebase-functions/v2/https");
+const {onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {defineSecret, defineString} = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 const admin = require("firebase-admin");
@@ -195,3 +196,201 @@ exports.stripeWebhook = onRequest(
       }
     },
 );
+
+// --- LifeItem enrichment (server-side, runs even when the app is closed) ----
+// Firestore trigger: when a LifeItem is captured, Sophie reads it (web_fetch for
+// links), summarizes + tags + connects it to the user's plans, suggests actions,
+// writes the result back, and sends a push notification. Reuses the Anthropic
+// key from Secret Manager. PRIVACY: logs no content — only a generic error.
+const LIFE_AREAS = [
+  "travel", "career", "work", "health", "fitness", "family", "finance",
+  "home", "school", "food", "shopping", "personal",
+];
+
+exports.enrichItem = onDocumentCreated(
+    {
+      document: "users/{uid}/items/{itemId}",
+      secrets: [ANTHROPIC_API_KEY],
+      region: "us-central1",
+      timeoutSeconds: 300,
+      memory: "512MiB",
+    },
+    async (event) => {
+      const snap = event.data;
+      if (!snap) return;
+      const item = snap.data() || {};
+      const {uid, itemId} = event.params;
+      if (item.status !== "captured") return;
+      const hasContent =
+        (item.sourceUrl && String(item.sourceUrl).length > 0) ||
+        (item.rawContent && String(item.rawContent).trim().length > 0);
+      if (!hasContent) return; // files/images: no server-side vision here
+
+      const db = admin.firestore();
+      const ref = db.doc(`users/${uid}/items/${itemId}`);
+      const now = () => new Date().toISOString();
+      await ref.update({status: "enriching", updatedAt: now()});
+
+      // Active plans → connection context.
+      let plans = [];
+      try {
+        const ps = await db.collection(`users/${uid}/plans`).get();
+        plans = ps.docs.map((d) => d.data())
+            .filter((p) => p && p.status === "active")
+            .map((p) => ({id: p.id, title: p.title}));
+      } catch (e) { /* ignore */ }
+
+      let parsed = null;
+      try {
+        parsed = await analyzeItem(item, plans, ANTHROPIC_API_KEY.value());
+      } catch (e) {
+        logger.error("enrichItem: analyze failed");
+      }
+      if (!parsed) {
+        await ref.update({status: "needs_review", updatedAt: now()});
+        return;
+      }
+
+      const strs = (v) => Array.isArray(v) ?
+        v.map((e) => String(e).trim()).filter((s) => s.length) : [];
+      const projectIds = (Array.isArray(parsed.projectMatches) ?
+        parsed.projectMatches : [])
+          .filter((m) => m && (m.confidence || 0) >= 0.6 && m.projectId)
+          .map((m) => String(m.projectId));
+      const actions = (Array.isArray(parsed.suggestedActions) ?
+        parsed.suggestedActions : [])
+          .filter((a) => a && a.type)
+          .map((a) => ({
+            type: String(a.type),
+            label: String(a.label || ""),
+            payload: (a.payload && typeof a.payload === "object") ? a.payload : {},
+            status: "suggested",
+          }));
+
+      const update = {
+        status: "enriched",
+        kind: parsed.kind || item.kind,
+        title: (parsed.title && String(parsed.title).trim()) || item.title,
+        summary: (parsed.summary && String(parsed.summary).trim()) || null,
+        keyPoints: strs(parsed.keyPoints),
+        tags: strs(parsed.tags),
+        people: strs(parsed.people),
+        locations: strs(parsed.locations),
+        lifeAreas: strs(parsed.lifeAreas).filter((a) => LIFE_AREAS.includes(a)),
+        projectIds,
+        suggestedActions: actions,
+        updatedAt: now(),
+      };
+      await ref.update(update);
+
+      // Push notification (best-effort; no-op if no token / APNs not set up).
+      try {
+        await notifyUser(db, uid, update, plans);
+      } catch (e) { /* ignore push failures */ }
+    },
+);
+
+/**
+ * Calls the Anthropic Messages API to enrich one item, looping over web-tool
+ * pause_turn rounds, and returns the parsed JSON (or null).
+ * @param {object} item LifeItem data.
+ * @param {Array} plans Active plans [{id,title}].
+ * @param {string} apiKey Anthropic API key.
+ * @return {Promise<object|null>} Parsed enrichment JSON.
+ */
+async function analyzeItem(item, plans, apiKey) {
+  const projectList = plans
+      .map((p) => `{"id":"${p.id}","title":${JSON.stringify(p.title)}}`)
+      .join(",");
+  const kinds = [
+    "note", "link", "video", "product", "pdf", "image", "screenshot", "voice",
+    "email", "event", "document", "recipe", "article", "place", "file",
+  ].join("|");
+  const system =
+    "You are Sophie's enrichment engine. The user sent an item to save. Read it " +
+    "(use web_fetch if a URL is given) and return ONLY a JSON object, no prose:\n" +
+    `{"kind":"${kinds}","title":"short title","summary":"2-3 sentences",` +
+    "\"keyPoints\":[\"up to 5 real takeaways\"],\"tags\":[\"3-6 lowercase tags\"]," +
+    "\"people\":[],\"locations\":[]," +
+    `"lifeAreas":[subset of ${JSON.stringify(LIFE_AREAS)}],` +
+    "\"projectMatches\":[{\"projectId\":\"id\",\"confidence\":0..1}]," +
+    "\"suggestedActions\":[{\"type\":\"task|event|reminder|doc\",\"label\":\"...\"," +
+    "\"payload\":{\"title\":\"...\",\"dueInDays\":0,\"durationMin\":0,\"content\":\"\"}}]}\n" +
+    `Active projects: [${projectList}]. Only match a project if truly related. ` +
+    "Suggest 0-3 actions only if clearly useful. If a page can't be read (e.g. a " +
+    "video needing the app), still give a title/kind and say so briefly — do NOT " +
+    "invent facts. Output valid JSON only.";
+
+  let content = "";
+  if (item.sourceUrl) content += `URL: ${item.sourceUrl}\n`;
+  if (item.rawContent) content += `Content: ${String(item.rawContent).trim()}\n`;
+  if (!content) content = `Title: ${item.title || ""}`;
+
+  const messages = [{role: "user", content}];
+  const tools = [
+    {type: "web_fetch_20250910", name: "web_fetch", max_uses: 5},
+    {type: "web_search_20250305", name: "web_search", max_uses: 5},
+  ];
+
+  for (let round = 0; round < 5; round++) {
+    const resp = await fetch(ANTHROPIC_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "claude-opus-4-8",
+        max_tokens: 1200,
+        system,
+        messages,
+        tools,
+      }),
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    messages.push({role: "assistant", content: data.content || []});
+    if (data.stop_reason === "pause_turn") continue;
+    const text = (data.content || [])
+        .filter((b) => b.type === "text").map((b) => b.text).join("");
+    const s = text.indexOf("{");
+    const e = text.lastIndexOf("}");
+    if (s < 0 || e <= s) return null;
+    try {
+      return JSON.parse(text.slice(s, e + 1));
+    } catch (err) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Sends a push notification about a freshly enriched item to the user's devices.
+ * @param {object} db Firestore.
+ * @param {string} uid User id.
+ * @param {object} update The enrichment update.
+ * @param {Array} plans Active plans.
+ * @return {Promise<void>} Nothing.
+ */
+async function notifyUser(db, uid, update, plans) {
+  const userSnap = await db.collection("users").doc(uid).get();
+  const tokens = (userSnap.data() || {}).fcmTokens || [];
+  if (!Array.isArray(tokens) || tokens.length === 0) return;
+
+  const linked = update.projectIds && update.projectIds.length ?
+    (plans.find((p) => p.id === update.projectIds[0]) || {}).title : null;
+  const nActions = (update.suggestedActions || []).length;
+  const parts = [];
+  if (linked) parts.push(`filed under ${linked}`);
+  if (nActions > 0) parts.push(`${nActions} suggested action${nActions > 1 ? "s" : ""}`);
+  const body = parts.length ? parts.join(" · ") :
+    (update.summary ? String(update.summary).slice(0, 80) : "Ready in your Library");
+
+  await admin.messaging().sendEachForMulticast({
+    tokens,
+    notification: {title: `Sophie saved: ${update.title}`, body},
+    data: {type: "lifeitem"},
+  });
+}

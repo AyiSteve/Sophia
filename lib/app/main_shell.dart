@@ -13,8 +13,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
+import '../core/config/feature_flags.dart';
 import '../core/metrics/usage_metrics_service.dart';
 import '../features/ai/data/email_monitor.dart';
+import '../features/notifications/data/notifications_service.dart';
 import '../features/archive/data/share_receiver.dart';
 import '../features/chat/presentation/chat_history_view.dart';
 import '../features/home/presentation/today_view.dart';
@@ -47,8 +49,12 @@ class _MainShellState extends ConsumerState<MainShell> {
     _shareReceiver = shareReceiver;
     unawaited(shareReceiver.start());
     unawaited(ref.read(usageMetricsServiceProvider).registerUser());
-    // Catch up on any captures that haven't been understood yet.
-    unawaited(ref.read(enrichmentPipelineProvider).enrichPending());
+    // Register for push so Sophie can notify when items are understood.
+    unawaited(ref.read(notificationsServiceProvider).registerForPush());
+    // Catch up on captures not yet understood (unless the server does it).
+    if (!kServerSideEnrichment) {
+      unawaited(ref.read(enrichmentPipelineProvider).enrichPending());
+    }
   }
 
   @override

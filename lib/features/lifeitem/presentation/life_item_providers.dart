@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/feature_flags.dart';
 import '../../../core/result/result.dart';
 import '../data/capture_service.dart';
 import '../data/enrichment_pipeline.dart';
@@ -54,6 +55,7 @@ class CaptureActions {
   }
 
   void _enrich(Result<LifeItem> result) {
+    if (kServerSideEnrichment) return; // the enrichItem Cloud Function handles it
     final item = result.valueOrNull;
     if (item != null) {
       unawaited(_ref.read(enrichmentPipelineProvider).enrich(item));
