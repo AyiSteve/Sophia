@@ -17,13 +17,13 @@ import '../core/metrics/usage_metrics_service.dart';
 import '../features/ai/data/email_monitor.dart';
 import '../features/archive/data/share_receiver.dart';
 import '../features/chat/presentation/chat_history_view.dart';
-import '../features/home/presentation/app_list_view.dart';
 import '../features/home/presentation/today_view.dart';
 import '../features/lifeitem/data/enrichment_pipeline.dart';
 import '../features/lifeitem/presentation/inbox_view.dart';
+import '../features/lifeitem/presentation/library_view.dart';
 import '../features/profile/presentation/profile_view.dart';
 
-enum _Tab { today, inbox, chat, menu, profile }
+enum _Tab { today, inbox, library, chat, profile }
 
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
@@ -76,8 +76,8 @@ class _MainShellState extends ConsumerState<MainShell> {
             children: const [
               TodayView(),
               InboxView(),
+              LibraryView(),
               ChatHistoryView(),
-              AppListView(),
               ProfileView(),
             ],
           ),
@@ -193,8 +193,8 @@ class _NavPill extends StatelessWidget {
               for (final (tab, label) in const [
                 (_Tab.today, 'Today'),
                 (_Tab.inbox, 'Inbox'),
+                (_Tab.library, 'Library'),
                 (_Tab.chat, 'Chat'),
-                (_Tab.menu, 'Menu'),
                 (_Tab.profile, 'Profile'),
               ])
                 GestureDetector(
