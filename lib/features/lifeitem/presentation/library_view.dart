@@ -14,6 +14,7 @@ import '../../home/presentation/app_list_view.dart';
 import '../domain/life_item.dart';
 import 'life_item_detail.dart';
 import 'life_item_providers.dart';
+import 'send_to_sophie_button.dart';
 
 class LibraryView extends ConsumerStatefulWidget {
   const LibraryView({super.key});
@@ -25,6 +26,7 @@ class LibraryView extends ConsumerStatefulWidget {
 class _LibraryViewState extends ConsumerState<LibraryView> {
   String _query = '';
   String? _area; // selected life area, or null = all
+  bool _newOnly = false; // "New" = recently captured (inbox role)
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +44,9 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
       ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
 
     final q = _query.trim().toLowerCase();
+    final cutoff = DateTime.now().subtract(const Duration(days: 3));
     final filtered = items.where((i) {
+      if (_newOnly && i.createdAt.isBefore(cutoff)) return false;
       if (_area != null && !i.lifeAreas.contains(_area)) return false;
       if (q.isEmpty) return true;
       return i.title.toLowerCase().contains(q) ||
@@ -50,8 +54,9 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
           i.tags.any((t) => t.toLowerCase().contains(q));
     }).toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    return Stack(children: [
+      ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
       children: [
         const GreetingHeader(),
         const Text('Library',
@@ -90,33 +95,49 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
         ),
         const SizedBox(height: 12),
 
-        // Life Area filter chips (first-class).
-        if (areas.isNotEmpty)
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
+        // New (recent) + All + Life Area filter chips (first-class).
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: const Text('New'),
+                  selected: _newOnly,
+                  onSelected: (_) => setState(() {
+                    _newOnly = true;
+                    _area = null;
+                  }),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text('All (${items.length})'),
+                  selected: !_newOnly && _area == null,
+                  onSelected: (_) => setState(() {
+                    _newOnly = false;
+                    _area = null;
+                  }),
+                ),
+              ),
+              for (final a in areas)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Text('All (${items.length})'),
-                    selected: _area == null,
-                    onSelected: (_) => setState(() => _area = null),
+                    label: Text('$a (${counts[a]})'),
+                    selected: !_newOnly && _area == a,
+                    onSelected: (_) => setState(() {
+                      _newOnly = false;
+                      _area = a;
+                    }),
                   ),
                 ),
-                for (final a in areas)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text('$a (${counts[a]})'),
-                      selected: _area == a,
-                      onSelected: (_) => setState(() => _area = a),
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
+        ),
         const SizedBox(height: 12),
 
         if (filtered.isEmpty)
@@ -134,7 +155,12 @@ class _LibraryViewState extends ConsumerState<LibraryView> {
         else
           for (final item in filtered) _LibraryTile(item: item),
       ],
-    );
+      ),
+      const Align(
+        alignment: Alignment.bottomCenter,
+        child: SendToSophieButton(),
+      ),
+    ]);
   }
 }
 

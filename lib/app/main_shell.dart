@@ -19,11 +19,10 @@ import '../features/archive/data/share_receiver.dart';
 import '../features/chat/presentation/chat_history_view.dart';
 import '../features/home/presentation/today_view.dart';
 import '../features/lifeitem/data/enrichment_pipeline.dart';
-import '../features/lifeitem/presentation/inbox_view.dart';
 import '../features/lifeitem/presentation/library_view.dart';
 import '../features/profile/presentation/profile_view.dart';
 
-enum _Tab { today, inbox, library, chat, profile }
+enum _Tab { today, library, chat, profile }
 
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
@@ -75,7 +74,6 @@ class _MainShellState extends ConsumerState<MainShell> {
             index: _tab.index,
             children: const [
               TodayView(),
-              InboxView(),
               LibraryView(),
               ChatHistoryView(),
               ProfileView(),
@@ -192,7 +190,6 @@ class _NavPill extends StatelessWidget {
             children: [
               for (final (tab, label) in const [
                 (_Tab.today, 'Today'),
-                (_Tab.inbox, 'Inbox'),
                 (_Tab.library, 'Library'),
                 (_Tab.chat, 'Chat'),
                 (_Tab.profile, 'Profile'),
