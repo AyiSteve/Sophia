@@ -13,6 +13,7 @@ final tokenUsageProvider = Provider<TokenUsageService>((ref) => TokenUsageServic
 const Map<String, (double, double)> _rates = {
   'claude-opus-4-8': (5.0, 25.0),
   'claude-opus-4-7': (5.0, 25.0),
+  'claude-sonnet-5': (3.0, 15.0),
   'claude-sonnet-4-6': (3.0, 15.0),
   'claude-haiku-4-5': (1.0, 5.0),
 };

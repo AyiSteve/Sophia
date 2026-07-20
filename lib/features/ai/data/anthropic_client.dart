@@ -39,8 +39,12 @@ class AnthropicResponse {
 }
 
 class AnthropicClient {
+  // Default for interactive/reasoning paths (chat, plan generation, shared-link
+  // processing). Sonnet 5 is strong at tool use + planning at ~40% of Opus 4.8's
+  // price ($3/$15 vs $5/$25 per 1M). Background jobs (enrichment, email triage,
+  // daily report) override this with Haiku explicitly.
   AnthropicClient(this._firebaseAuth,
-      {this.model = 'claude-opus-4-8', this.maxTokens = 4096});
+      {this.model = 'claude-sonnet-5', this.maxTokens = 4096});
 
   final FirebaseAuth _firebaseAuth;
   final String model;
