@@ -11,13 +11,13 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../core/config/feature_flags.dart';
 import '../core/metrics/usage_metrics_service.dart';
 import '../features/ai/data/email_monitor.dart';
 import '../features/notifications/data/notifications_service.dart';
 import '../features/archive/data/share_receiver.dart';
+import '../features/archive/presentation/share_prompt.dart';
 import '../features/chat/presentation/chat_history_view.dart';
 import '../features/home/presentation/today_view.dart';
 import '../features/lifeitem/data/enrichment_pipeline.dart';
@@ -66,11 +66,6 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    // When something is shared into Sophie, ask the user to Save or Cancel.
-    ref.listen(pendingShareProvider, (_, next) {
-      if (next != null && next.isNotEmpty) _promptSaveShare(next);
-    });
-
     // No app bar: each tab scrolls its own "Hi {name}" header; only the nav
     // pill floats (top-right, topmost layer).
     return Scaffold(
@@ -96,69 +91,13 @@ class _MainShellState extends ConsumerState<MainShell> {
               ),
             ),
           ),
+          // Save-to-Sophie prompt: watch-driven (not a one-shot listener) so it
+          // reliably appears for any pending share — including one delivered on
+          // a cold start before this shell finished mounting.
+          const SharePrompt(),
         ],
       ),
     );
-  }
-
-  /// Asks the user whether to save an incoming share. Save commits it (media →
-  /// Archive, link → summarized into the Saved Links doc); Cancel discards it.
-  Future<void> _promptSaveShare(List<SharedMediaFile> files) async {
-    final receiver = _shareReceiver;
-    if (receiver == null) return;
-    final isLink = files.every((f) =>
-        f.type == SharedMediaType.url || f.type == SharedMediaType.text);
-    final save = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Save to Sophie?'),
-        content: Text(isLink
-            ? 'You shared ${_describeShare(files)}. Sophie will read it and save '
-                'a summary to your notes.'
-            : 'You shared ${_describeShare(files)}. Save it to your Archive?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (save == true) {
-      await receiver.commit(files);
-    } else {
-      receiver.discard();
-    }
-  }
-
-  /// A short human description of a shared batch (e.g. "a photo", "a link from
-  /// tiktok.com", "3 items").
-  String _describeShare(List<SharedMediaFile> files) {
-    final links = files
-        .where((f) =>
-            f.type == SharedMediaType.url || f.type == SharedMediaType.text)
-        .toList();
-    final media = files.length - links.length;
-    if (media == 0 && links.isNotEmpty) {
-      if (links.length == 1) {
-        final host =
-            Uri.tryParse(links.first.path.trim())?.host.replaceFirst('www.', '');
-        return (host != null && host.isNotEmpty) ? 'a link from $host' : 'a link';
-      }
-      return '${links.length} links';
-    }
-    if (files.length == 1) {
-      return switch (files.first.type) {
-        SharedMediaType.image => 'a photo',
-        SharedMediaType.video => 'a video',
-        _ => 'a file',
-      };
-    }
-    return '${files.length} items';
   }
 }
 
