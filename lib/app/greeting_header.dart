@@ -32,10 +32,11 @@ class GreetingHeader extends ConsumerWidget {
     };
 
     return Padding(
-      // Below the status bar; right padding leaves room for the floating pill.
+      // Sit BELOW the floating nav pill (top-right) so a long name never runs
+      // under it — the pill is now 4 tabs wide, so side-clearance isn't enough.
       padding: EdgeInsets.only(
-        top: MediaQuery.of(context).padding.top + 12,
-        right: 120,
+        top: MediaQuery.of(context).padding.top + 52,
+        right: 16,
         bottom: 14,
       ),
       child: Column(

@@ -11,16 +11,20 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// DAY — sunlight. Soft, light golden primary; sky-blue as the cool accent.
+/// DAY — warm amber & cream. A soft, elegant "golden hour" mood: mandarin/
+/// caramel primary on warm greige, honey-gold as the gradient partner (no cool
+/// blue — the whole palette stays warm).
 final ColorScheme sophieLightScheme = ColorScheme.fromSeed(
-  seedColor: const Color(0xFFFFCB5C),
+  seedColor: const Color(0xFFE0963F), // warm amber (mandarin) → warm neutrals
   brightness: Brightness.light,
 ).copyWith(
-  primary: const Color(0xFFF5B93E), // light golden sun
-  onPrimary: const Color(0xFF3A2A00),
-  secondary: const Color(0xFF5CA8E6), // soft sky
-  tertiary: const Color(0xFFFFDA85), // pale sun
-  onTertiary: const Color(0xFF3A2A00),
+  primary: const Color(0xFFCB7F32), // warm amber / caramel
+  onPrimary: const Color(0xFFFFF6EA),
+  secondary: const Color(0xFFE3A25A), // honey-gold (warm gradient partner)
+  onSecondary: const Color(0xFF3A2400),
+  tertiary: const Color(0xFFEFC894), // pale warm sand
+  onTertiary: const Color(0xFF3A2400),
+  surface: const Color(0xFFFBF4EA), // warm cream card surface
 );
 
 /// NIGHT — the blue sky after sundown. Starlit blue primary on deep navy.
@@ -34,7 +38,7 @@ final ColorScheme sophieDarkScheme = ColorScheme.fromSeed(
   surface: const Color(0xFF0E1A2B),
 );
 
-const Color sophieDayBackground = Color(0xFFFFF8EC); // warm sunlit cream
+const Color sophieDayBackground = Color(0xFFF5ECDE); // warm greige cream
 const Color sophieNightBackground = Color(0xFF0A1524); // deep night sky
 
 /// The hero gradient: warm sun by day, deep night sky after dark.
@@ -47,7 +51,7 @@ LinearGradient heroGradient(Brightness b) => b == Brightness.dark
     : const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFFFE6A3), Color(0xFFFFC85C)],
+        colors: [Color(0xFFF3DCB4), Color(0xFFD98A3E)], // warm cream → amber
       );
 
 /// Text/icon color that reads on the hero gradient — dark on the bright sun,
@@ -75,8 +79,8 @@ class HeroCard extends StatelessWidget {
     final radius = BorderRadius.circular(20);
     final glow = (brightness == Brightness.dark
             ? const Color(0xFF16406E)
-            : const Color(0xFFF39B0C))
-        .withOpacity(0.38);
+            : const Color(0xFFCB7F32)) // warm amber glow by day
+        .withOpacity(0.34);
     final card = Container(
       constraints: BoxConstraints(minHeight: minHeight),
       decoration: BoxDecoration(
