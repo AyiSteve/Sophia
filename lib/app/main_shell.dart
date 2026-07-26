@@ -129,7 +129,7 @@ class _NavPill extends StatelessWidget {
               ),
             ],
           ),
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(3),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -145,18 +145,18 @@ class _NavPill extends StatelessWidget {
                     duration: const Duration(milliseconds: 180),
                     curve: Curves.easeOut,
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                     decoration: BoxDecoration(
                       gradient: current == tab
                           ? LinearGradient(
                               colors: [scheme.primary, scheme.secondary])
                           : null,
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(14),
                       boxShadow: current == tab
                           ? [
                               BoxShadow(
                                 color: scheme.primary.withOpacity(0.35),
-                                blurRadius: 8,
+                                blurRadius: 6,
                                 offset: const Offset(0, 2),
                               ),
                             ]
@@ -165,7 +165,7 @@ class _NavPill extends StatelessWidget {
                     child: Text(
                       label,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 11,
                         fontWeight: current == tab
                             ? FontWeight.w700
                             : FontWeight.w500,

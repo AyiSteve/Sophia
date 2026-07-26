@@ -24,7 +24,7 @@ final ColorScheme sophieLightScheme = ColorScheme.fromSeed(
   onSecondary: const Color(0xFF3A2400),
   tertiary: const Color(0xFFEFC894), // pale warm sand
   onTertiary: const Color(0xFF3A2400),
-  surface: const Color(0xFFFBF4EA), // warm cream card surface
+  surface: const Color(0xFFF2F0EC), // soft warm-grey card surface
 );
 
 /// NIGHT — the blue sky after sundown. Starlit blue primary on deep navy.
@@ -38,7 +38,7 @@ final ColorScheme sophieDarkScheme = ColorScheme.fromSeed(
   surface: const Color(0xFF0E1A2B),
 );
 
-const Color sophieDayBackground = Color(0xFFF5ECDE); // warm greige cream
+const Color sophieDayBackground = Color(0xFFE5E3DF); // warm grey (like the ref)
 const Color sophieNightBackground = Color(0xFF0A1524); // deep night sky
 
 /// The hero gradient: warm sun by day, deep night sky after dark.
