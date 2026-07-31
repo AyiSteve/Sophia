@@ -33,6 +33,7 @@ import '../../personalization/data/memory_store.dart';
 import '../../personalization/domain/user_memory.dart';
 import '../../personalization/domain/user_profile.dart';
 import '../../personalization/presentation/personalization_providers.dart';
+import '../../sheets/presentation/sheets_providers.dart';
 import '../../tasks/domain/commands/task_commands.dart';
 import '../../tasks/presentation/task_providers.dart';
 import 'anthropic_client.dart';
@@ -48,6 +49,7 @@ import 'calendar_tools.dart';
 import 'document_tools.dart';
 import 'gmail_tools.dart';
 import 'memory_tools.dart';
+import 'sheets_tools.dart';
 import 'task_tools.dart';
 import 'web_tools.dart';
 
@@ -159,6 +161,7 @@ class AssistantOrchestrator {
       if (access.tasks) ...taskTools,
       if (access.calendar) ...calendarTools,
       if (access.documents) ...documentTools,
+      if (access.sheets) ...sheetsTools,
       if (access.gmail) ...gmailTools,
       if (access.archive) ...archiveTools,
       if (_pendingAttachment != null) ...attachmentTools,
@@ -261,6 +264,9 @@ class AssistantOrchestrator {
     'delete_event',
     'create_document',
     'append_to_document',
+    'create_spreadsheet',
+    'append_rows',
+    'update_cells',
     'send_email',
     'reply_to_email',
   };
@@ -302,6 +308,16 @@ class AssistantOrchestrator {
           return await _createDocument(input);
         case 'append_to_document':
           return await _appendToDocument(input);
+        case 'list_spreadsheets':
+          return await _listSpreadsheets(input);
+        case 'read_sheet':
+          return await _readSheet(input);
+        case 'create_spreadsheet':
+          return await _createSpreadsheet(input);
+        case 'append_rows':
+          return await _appendRows(input);
+        case 'update_cells':
+          return await _updateCells(input);
         case 'list_emails':
           return await _listEmails(input);
         case 'read_email':
@@ -445,6 +461,12 @@ class AssistantOrchestrator {
         return 'Create a Google Doc titled "${s('title')}".';
       case 'append_to_document':
         return 'Add text to a Google Doc.';
+      case 'create_spreadsheet':
+        return 'Create a Google Sheet titled "${s('title')}".';
+      case 'append_rows':
+        return 'Add rows to a Google Sheet.';
+      case 'update_cells':
+        return 'Update cells (${s('range')}) in a Google Sheet.';
       case 'send_email':
         return 'Send an email to ${s('to')} — subject: "${s('subject')}".';
       case 'reply_to_email':
@@ -639,6 +661,109 @@ class AssistantOrchestrator {
     );
   }
 
+  Future<(String, bool)> _listSpreadsheets(Map<String, dynamic> input) async {
+    final result =
+        await _ref.read(sheetsGatewayProvider).list(input['query'] as String?);
+    return result.fold(
+      (sheets) {
+        if (sheets.isEmpty) return ('No spreadsheets found.', false);
+        final data = [
+          for (final s in sheets)
+            {
+              'id': s.id,
+              'title': s.title,
+              if (s.webViewLink != null) 'url': s.webViewLink,
+            }
+        ];
+        return (jsonEncode(data), false);
+      },
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(String, bool)> _readSheet(Map<String, dynamic> input) async {
+    final result = await _ref.read(sheetsGatewayProvider).read(
+          input['spreadsheet_id'] as String,
+          range: input['range'] as String?,
+        );
+    return result.fold(
+      (data) => (
+        jsonEncode({
+          'range': data.range,
+          'tabs': data.tabTitles,
+          'values': data.values,
+        }),
+        false
+      ),
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(String, bool)> _createSpreadsheet(Map<String, dynamic> input) async {
+    final headers = _stringList(input['headers']);
+    final result = await _ref.read(sheetsGatewayProvider).create(
+          input['title'] as String,
+          headers: headers.isEmpty ? null : headers,
+        );
+    return result.fold(
+      (sheet) =>
+          ('Created "${sheet.title}" — ${sheet.webViewLink ?? sheet.id}', false),
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(String, bool)> _appendRows(Map<String, dynamic> input) async {
+    final rows = _rows(input['rows']);
+    if (rows.isEmpty) return ('No rows to append.', true);
+    final range = (input['range'] as String?)?.trim();
+    final result = await _ref.read(sheetsGatewayProvider).appendRows(
+          input['spreadsheet_id'] as String,
+          (range == null || range.isEmpty) ? 'A1' : range,
+          rows,
+        );
+    return result.fold(
+      (n) => ('Appended $n row${n == 1 ? '' : 's'}.', false),
+      (failure) => (failure.message, true),
+    );
+  }
+
+  Future<(String, bool)> _updateCells(Map<String, dynamic> input) async {
+    final rows = _rows(input['values']);
+    if (rows.isEmpty) return ('No values to write.', true);
+    final result = await _ref.read(sheetsGatewayProvider).updateRange(
+          input['spreadsheet_id'] as String,
+          input['range'] as String,
+          rows,
+        );
+    return result.fold(
+      (_) => ('Updated ${input['range']}.', false),
+      (failure) => (failure.message, true),
+    );
+  }
+
+  /// Normalizes a JSON array into a list of trimmed strings.
+  List<String> _stringList(dynamic raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final e in raw)
+        if (e != null) e.toString(),
+    ];
+  }
+
+  /// Normalizes a JSON 2-D array into spreadsheet rows (tolerates a flat row).
+  List<List<Object?>> _rows(dynamic raw) {
+    if (raw is! List) return const [];
+    final rows = <List<Object?>>[];
+    for (final r in raw) {
+      if (r is List) {
+        rows.add([for (final c in r) c]);
+      } else if (r != null) {
+        rows.add([r]);
+      }
+    }
+    return rows;
+  }
+
   Future<(String, bool)> _listEmails(Map<String, dynamic> input) async {
     final result = await _ref.read(gmailServiceProvider).listInbox(
           query: input['query'] as String?,
@@ -775,7 +900,11 @@ manage the user's to-do tasks (list_tasks, create_task, complete_task,
 delete_task — use these for "remind me to…"/"I need to…" items that are tasks,
 not calendar events), their Google Calendar (list_events, create_event,
 update_event, delete_event), their Google Docs (list_documents, read_document,
-create_document, append_to_document), and their Gmail (list_emails, read_email, send_email,
+create_document, append_to_document), their Google Sheets (list_spreadsheets,
+read_sheet, create_spreadsheet, append_rows, update_cells — use these for
+budgets, expense trackers, savings goals, and any finance planning: start a
+sheet, log transactions as rows, read it back to total and analyze spending),
+and their Gmail (list_emails, read_email, send_email,
 reply_to_email). Use reply_to_email to answer an existing message in-thread, and
 send_email only for brand-new emails. You can also see the user's Archive of
 saved photos, videos, and files (list_archive, read_archive_item) — read an

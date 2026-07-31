@@ -18,6 +18,11 @@ class GoogleScopes {
   /// Read/write Google Docs documents (any doc the user can access).
   static const String documents = 'https://www.googleapis.com/auth/documents';
 
+  /// Read/write Google Sheets spreadsheets (any sheet the user can access) —
+  /// used for budgets, expense trackers, and other finance planning.
+  static const String spreadsheets =
+      'https://www.googleapis.com/auth/spreadsheets';
+
   /// Read-only Drive file metadata — lets Sophie *list* all of the user's Docs
   /// (names/ids/links), not just the ones it created. Editing still flows
   /// through the broad `documents` scope above.
@@ -43,6 +48,7 @@ class GoogleScopes {
     calendar,
     driveFile,
     documents,
+    spreadsheets,
     driveMetadataReadonly,
     gmailReadonly,
     gmailSend,

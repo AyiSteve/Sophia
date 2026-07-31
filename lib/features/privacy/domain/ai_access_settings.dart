@@ -11,6 +11,7 @@ class AiAccessSettings {
     this.gmail = true,
     this.tasks = true,
     this.documents = true,
+    this.sheets = true,
     this.archive = true,
     this.location = false,
   });
@@ -19,6 +20,7 @@ class AiAccessSettings {
   final bool gmail;
   final bool tasks;
   final bool documents;
+  final bool sheets;
   final bool archive;
 
   /// Whether Sophie may use the device's location (weather, "near me", local
@@ -30,6 +32,7 @@ class AiAccessSettings {
     bool? gmail,
     bool? tasks,
     bool? documents,
+    bool? sheets,
     bool? archive,
     bool? location,
   }) =>
@@ -38,6 +41,7 @@ class AiAccessSettings {
         gmail: gmail ?? this.gmail,
         tasks: tasks ?? this.tasks,
         documents: documents ?? this.documents,
+        sheets: sheets ?? this.sheets,
         archive: archive ?? this.archive,
         location: location ?? this.location,
       );
@@ -47,6 +51,7 @@ class AiAccessSettings {
         'gmail': gmail,
         'tasks': tasks,
         'documents': documents,
+        'sheets': sheets,
         'archive': archive,
         'location': location,
       };
@@ -57,6 +62,7 @@ class AiAccessSettings {
         gmail: json['gmail'] as bool? ?? true,
         tasks: json['tasks'] as bool? ?? true,
         documents: json['documents'] as bool? ?? true,
+        sheets: json['sheets'] as bool? ?? true,
         archive: json['archive'] as bool? ?? true,
         location: json['location'] as bool? ?? false,
       );
@@ -67,6 +73,7 @@ class AiAccessSettings {
         if (!gmail) 'Gmail',
         if (!tasks) 'Tasks',
         if (!documents) 'Documents',
+        if (!sheets) 'Sheets',
         if (!archive) 'Archive',
       ];
 }

@@ -197,6 +197,7 @@ class _AiAccessSwitches extends ConsumerWidget {
         tile(AiService.tasks, Icons.check_circle_outline, 'Tasks', access.tasks),
         tile(AiService.documents, Icons.description, 'Documents',
             access.documents),
+        tile(AiService.sheets, Icons.table_chart, 'Sheets', access.sheets),
         tile(AiService.archive, Icons.folder_special, 'Archive',
             access.archive),
         // Location asks the OS for permission the first time it's turned on.
