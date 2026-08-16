@@ -33,22 +33,31 @@ class ChatView extends ConsumerWidget {
     return Column(
       children: [
         Expanded(
-          child: ListView.builder(
-            reverse: true,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            itemCount: messages.length,
-            itemBuilder: (context, index) {
-              final i = messages.length - 1 - index; // chronological index
-              final message = messages[i];
-              final previous = i > 0 ? messages[i - 1] : null;
-              return Column(
-                children: [
-                  if (_showTimeBefore(message, previous))
-                    _TimeSeparator(message.timestamp),
-                  ChatBubble(message: message),
-                ],
-              );
-            },
+          // Tap anywhere on the conversation to dismiss the keyboard (it has no
+          // "return" key of its own since the input is multi-line).
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: ListView.builder(
+              reverse: true,
+              // Dragging the messages also lowers the keyboard.
+              keyboardDismissBehavior:
+                  ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              itemCount: messages.length,
+              itemBuilder: (context, index) {
+                final i = messages.length - 1 - index; // chronological index
+                final message = messages[i];
+                final previous = i > 0 ? messages[i - 1] : null;
+                return Column(
+                  children: [
+                    if (_showTimeBefore(message, previous))
+                      _TimeSeparator(message.timestamp),
+                    ChatBubble(message: message),
+                  ],
+                );
+              },
+            ),
           ),
         ),
         if (sending) const _TypingIndicator(),
