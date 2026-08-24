@@ -11,9 +11,11 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config/feature_flags.dart';
 import '../core/metrics/usage_metrics_service.dart';
+import '../core/notifications/notification_providers.dart';
 import '../features/ai/data/email_monitor.dart';
 import '../features/notifications/data/notifications_service.dart';
 import '../features/archive/data/share_receiver.dart';
@@ -51,9 +53,46 @@ class _MainShellState extends ConsumerState<MainShell> {
     unawaited(ref.read(usageMetricsServiceProvider).registerUser());
     // Register for push so Sophie can notify when items are understood.
     unawaited(ref.read(notificationsServiceProvider).registerForPush());
+    // Make sure LOCAL notifications (important email / upcoming events) are
+    // allowed — and if not, guide the user to Settings so alerts can arrive.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_ensureNotificationsEnabled());
+    });
     // Catch up on captures not yet understood (unless the server does it).
     if (!kServerSideEnrichment) {
       unawaited(ref.read(enrichmentPipelineProvider).enrichPending());
+    }
+  }
+
+  /// Requests notification permission; if it's off, nudges the user to enable it
+  /// in Settings — otherwise Sophie's alerts silently never appear.
+  Future<void> _ensureNotificationsEnabled() async {
+    final granted =
+        await ref.read(notificationServiceProvider).requestPermission();
+    if (granted || !mounted) return;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Turn on notifications'),
+        content: const Text(
+          "Notifications are off, so Sophie can't alert you about important "
+          'email or upcoming events. Turn them on in Settings to let Sophie '
+          'reach you.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Open Settings'),
+          ),
+        ],
+      ),
+    );
+    if (open == true) {
+      await launchUrl(Uri.parse('app-settings:'));
     }
   }
 

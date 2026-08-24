@@ -29,6 +29,25 @@ class NotificationService {
     _initialized = true;
   }
 
+  /// Explicitly (re)requests iOS notification permission. Returns true if the
+  /// user has granted it. Safe to call after [init]; the OS only shows the
+  /// prompt once — subsequent calls just report the current state.
+  Future<bool> requestPermission() async {
+    await init();
+    try {
+      final ios = _plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
+      final granted = await ios?.requestPermissions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      return granted ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Shows a local notification (also presented while the app is foregrounded).
   Future<void> show(String title, String body) async {
     await init();
