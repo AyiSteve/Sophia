@@ -20,10 +20,10 @@ import '../../../core/metrics/usage_metrics_service.dart';
 import '../../../core/notifications/notification_providers.dart';
 import '../../../core/telemetry/telemetry_service.dart';
 import '../../../core/telemetry/token_usage.dart';
-import '../../calendar/presentation/calendar_providers.dart';
 import '../../chat/presentation/chat_controller.dart';
 import '../../gmail/domain/entities/email_message.dart';
 import '../../privacy/presentation/ai_access_providers.dart';
+import '../../reminders/data/reminder_scheduler.dart';
 import '../../subscription/data/usage_gate.dart';
 import '../../gmail/presentation/gmail_providers.dart';
 import 'assistant_orchestrator.dart';
@@ -53,7 +53,6 @@ class EmailMonitor {
   Timer? _timer;
   AppLifecycleListener? _lifecycle;
   final Set<String> _seen = {};
-  final Set<String> _alertedEvents = {};
   bool _seeded = false;
   bool _busy = false;
   bool _calBusy = false;
@@ -69,9 +68,6 @@ class EmailMonitor {
   /// On the first poll after launch, cap how many important unread emails we
   /// surface at once, so opening the app doesn't fire a flood of notifications.
   static const int _maxFirstRunAlerts = 3;
-
-  /// Warn about a calendar event this many minutes before it starts.
-  static const int _eventLeadMinutes = 15;
 
   void start() {
     if (_timer != null) return;
@@ -90,10 +86,10 @@ class EmailMonitor {
     _lifecycle = null;
   }
 
-  /// One monitoring pass: email (AI-triaged) and calendar (deterministic).
+  /// One monitoring pass: email (AI-triaged) and calendar reminder scheduling.
   Future<void> _tick() async {
     await _checkEmail();
-    await _checkCalendar();
+    await _syncReminders();
   }
 
   Future<void> _checkEmail() async {
@@ -152,38 +148,15 @@ class EmailMonitor {
     }
   }
 
-  /// Notifies about calendar events about to start (within [_eventLeadMinutes]).
-  /// Deterministic — no AI, so it works for everyone regardless of plan.
-  Future<void> _checkCalendar() async {
+  /// Reschedules local reminders for upcoming calendar events so they fire at
+  /// their time even when the app is later closed. Deterministic (no AI).
+  Future<void> _syncReminders() async {
     if (_calBusy) return;
-    final access = await _ref.read(aiAccessStoreProvider).load();
-    if (!access.calendar) return;
     _calBusy = true;
     try {
-      final now = DateTime.now();
-      final result = await _ref
-          .read(calendarServiceProvider)
-          .eventsInRange(now, now.add(const Duration(hours: 1)));
-      final events = result.valueOrNull;
-      if (events == null) return;
-      for (final e in events) {
-        if (e.allDay) continue;
-        final mins = e.start.difference(now).inMinutes;
-        // Fire once, in the lead window just before the event starts.
-        if (mins < 0 || mins > _eventLeadMinutes) continue;
-        if (!_alertedEvents.add(e.id)) continue; // already alerted
-        final whenStr = mins <= 1 ? 'starting now' : 'in $mins min';
-        final loc = (e.location != null && e.location!.isNotEmpty)
-            ? ' · ${e.location}'
-            : '';
-        await _ref
-            .read(notificationServiceProvider)
-            .show('📅 ${e.title}', 'Starts $whenStr$loc');
-        _ref.read(telemetryServiceProvider).recordOk('notification.event');
-        _ref.read(chatControllerProvider.notifier).injectAssistant(
-              '📅 Heads up: "${e.title}" $whenStr$loc.',
-            );
-      }
+      await _ref.read(reminderSchedulerProvider).syncCalendar();
+    } catch (_) {
+      /* best-effort */
     } finally {
       _calBusy = false;
     }

@@ -33,6 +33,7 @@ import '../../personalization/data/memory_store.dart';
 import '../../personalization/domain/user_memory.dart';
 import '../../personalization/domain/user_profile.dart';
 import '../../personalization/presentation/personalization_providers.dart';
+import '../../reminders/data/reminder_scheduler.dart';
 import '../../sheets/presentation/sheets_providers.dart';
 import '../../tasks/domain/commands/task_commands.dart';
 import '../../tasks/presentation/task_providers.dart';
@@ -49,6 +50,7 @@ import 'calendar_tools.dart';
 import 'document_tools.dart';
 import 'gmail_tools.dart';
 import 'memory_tools.dart';
+import 'reminder_tools.dart';
 import 'sheets_tools.dart';
 import 'task_tools.dart';
 import 'web_tools.dart';
@@ -166,6 +168,7 @@ class AssistantOrchestrator {
       if (access.archive) ...archiveTools,
       if (_pendingAttachment != null) ...attachmentTools,
       ...memoryTools,
+      ...reminderTools,
       // Live web search + fetch (weather, news, reading a specific link) —
       // Anthropic runs these server-side; always available (not private data).
       webSearchTool(
@@ -334,6 +337,12 @@ class AssistantOrchestrator {
           return await _saveAttachmentToArchive(input);
         case 'remember':
           return await _remember(input);
+        case 'set_reminder':
+          return await _setReminder(input);
+        case 'list_reminders':
+          return await _listReminders(input);
+        case 'cancel_reminder':
+          return await _cancelReminder(input);
         default:
           return ('Unknown tool: $name', true);
       }
@@ -862,6 +871,41 @@ class AssistantOrchestrator {
     return ('Remembered (${category.label.toLowerCase()}): $note', false);
   }
 
+  Future<(String, bool)> _setReminder(Map<String, dynamic> input) async {
+    final text = (input['text'] ?? '').toString().trim();
+    final when = DateTime.tryParse((input['when'] ?? '').toString().trim());
+    if (text.isEmpty || when == null) {
+      return ('Provide reminder text and a valid ISO 8601 datetime.', true);
+    }
+    if (when.isBefore(DateTime.now())) {
+      return ('That time is in the past — pick a future time.', true);
+    }
+    final id = await _ref.read(reminderSchedulerProvider).create(
+          title: '⏰ Reminder',
+          body: text,
+          when: when,
+        );
+    return ('Reminder set for ${when.toIso8601String()} (id $id). It will '
+        'notify you even if the app is closed.', false);
+  }
+
+  Future<(String, bool)> _listReminders(Map<String, dynamic> input) async {
+    final list = await _ref.read(reminderSchedulerProvider).list();
+    if (list.isEmpty) return ('No upcoming reminders.', false);
+    final data = [
+      for (final r in list) {'id': r.id, 'text': r.body, 'when': r.whenIso}
+    ];
+    return (jsonEncode(data), false);
+  }
+
+  Future<(String, bool)> _cancelReminder(Map<String, dynamic> input) async {
+    final raw = input['id'];
+    final id = raw is int ? raw : int.tryParse('$raw');
+    if (id == null) return ('Provide the reminder id from list_reminders.', true);
+    final ok = await _ref.read(reminderSchedulerProvider).cancel(id);
+    return (ok ? 'Reminder canceled.' : 'No reminder with that id.', false);
+  }
+
   String _extractText(List<dynamic> content) {
     final buffer = StringBuffer();
     for (final block in content) {
@@ -937,6 +981,13 @@ the user in one short sentence exactly what you are about to do, then perform it
 The app will pop up an approval prompt for those actions — if the user declines,
 acknowledge it and do not retry. Read-only lookups (listing/reading) need no
 announcement.
+
+You can schedule time-based reminders that notify the user at a set time even
+when the app is closed (set_reminder, list_reminders, cancel_reminder). Use
+set_reminder proactively whenever you notice something time-sensitive — a
+deadline mentioned in an email, a bill due, an appointment, or an explicit
+"remind me…" — and confirm what you scheduled. Upcoming calendar events already
+get automatic reminders, so don't duplicate those.
 
 You are a personal life assistant that genuinely LEARNS this person over time.
 As you talk and help, actively notice their likes, dislikes, routines, important
