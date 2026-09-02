@@ -8,6 +8,7 @@ library;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../ai/domain/pending_attachment.dart';
 
@@ -24,12 +25,61 @@ class ChatInputBar extends StatefulWidget {
 class _ChatInputBarState extends State<ChatInputBar> {
   final TextEditingController _controller = TextEditingController();
   final ImagePicker _picker = ImagePicker();
+  final SpeechToText _speech = SpeechToText();
   PendingAttachment? _attachment;
+  bool _speechReady = false;
+  bool _listening = false;
+  String _baseText = '';
 
   @override
   void dispose() {
+    _speech.cancel();
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Toggles dictation: taps start/stop listening; recognized words stream into
+  /// the message field (appended to whatever is already typed).
+  Future<void> _toggleListen() async {
+    if (_listening) {
+      await _speech.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    if (!_speechReady) {
+      _speechReady = await _speech.initialize(
+        onError: (_) {
+          if (mounted) setState(() => _listening = false);
+        },
+        onStatus: (status) {
+          if (mounted && (status == 'done' || status == 'notListening')) {
+            setState(() => _listening = false);
+          }
+        },
+      );
+      if (!_speechReady) {
+        _error('Microphone/Speech access is off. Enable it in Settings.');
+        return;
+      }
+    }
+    _baseText = _controller.text.trimRight();
+    setState(() => _listening = true);
+    await _speech.listen(
+      onResult: (result) {
+        final spoken = result.recognizedWords;
+        final joined = _baseText.isEmpty ? spoken : '$_baseText $spoken';
+        _controller.value = TextEditingValue(
+          text: joined,
+          selection: TextSelection.collapsed(offset: joined.length),
+        );
+      },
+      listenOptions: SpeechListenOptions(
+        partialResults: true,
+        cancelOnError: true,
+        listenFor: const Duration(minutes: 1),
+        pauseFor: const Duration(seconds: 4),
+      ),
+    );
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -156,7 +206,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
-                      hintText: 'Message Sophie…',
+                      hintText: _listening ? 'Listening…' : 'Message Sophie…',
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                       ),
@@ -165,7 +215,16 @@ class _ChatInputBarState extends State<ChatInputBar> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: _listening ? 'Stop' : 'Speak',
+                  onPressed: _toggleListen,
+                  icon: Icon(
+                    _listening ? Icons.stop_circle : Icons.mic_none,
+                    color: _listening
+                        ? Colors.red
+                        : Theme.of(context).colorScheme.primary,
+                  ),
+                ),
                 IconButton.filled(
                   onPressed: _submit,
                   icon: const Icon(Icons.send),

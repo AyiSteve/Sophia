@@ -59,6 +59,10 @@
 	<string>Sophie uses your location to give you local, relevant help — weather, nearby places, and location-aware plans.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>Sophie uses your location to give you local, relevant help — weather, nearby places, and location-aware plans.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Sophie uses the microphone so you can talk to her instead of typing.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Sophie uses speech recognition to turn what you say into text in the chat.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Sophie accesses your photos so you can attach an image for the assistant to read.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
